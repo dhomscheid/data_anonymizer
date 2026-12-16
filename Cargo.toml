@@ -1,0 +1,15 @@
+[package]
+name = "data_anonymizer"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+calamine = "0.40.0"
+csv = "1.4.0"
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "x11", "wayland", "default_fonts", "system_fonts", "clipboard", "links", "accesskit"] }
+egui_extras = { version = "0.38.1", default-features = false }
+encoding_rs = "0.8.44"
+rfd = "0.18.0"
+
+[dev-dependencies]
+zip = { version = "9.9.0", default-features = false }
