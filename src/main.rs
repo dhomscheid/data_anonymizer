@@ -1,5 +1,8 @@
+mod anonymize;
 mod app;
+mod export;
 mod import;
+mod settings;
 
 use std::path::PathBuf;
 

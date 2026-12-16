@@ -13,6 +13,15 @@ pub enum FileFormat {
     Xlsx,
 }
 
+impl FileFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Csv => "csv",
+            Self::Xlsx => "xlsx",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DataTable {
     pub columns: Vec<String>,

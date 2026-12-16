@@ -4,7 +4,10 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 
+use crate::anonymize;
+use crate::export;
 use crate::import::{self, DataTable, FileFormat, LoadedFile};
+use crate::settings;
 
 const ACCENT: egui::Color32 = egui::Color32::from_rgb(47, 109, 224);
 const ROW_HEIGHT: f32 = 24.0;
@@ -12,6 +15,7 @@ const SAMPLE_ROWS_FOR_WIDTH: usize = 80;
 const MIN_COLUMN_WIDTH: f32 = 84.0;
 const MAX_COLUMN_WIDTH: f32 = 360.0;
 const MAX_COLUMN_UNITS: usize = 60;
+const CHECKBOX_EXTRA_WIDTH: f32 = 26.0;
 
 enum LoadState {
     Idle,
@@ -21,11 +25,34 @@ enum LoadState {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AnonymizeAction {
+    MarkMatching,
+    AnonymizeMarked,
+    SaveAs,
+    Reset,
+}
+
+struct AnonymizationPanel<'a> {
+    terms_input: &'a mut String,
+    table: &'a DataTable,
+    marked_columns: &'a [bool],
+    sheet_anonymized: bool,
+    notice: Option<&'a str>,
+    can_reset: bool,
+    can_save: bool,
+}
+
 pub struct DataViewerApp {
     loaded: Option<LoadedFile>,
+    original_tables: Vec<DataTable>,
     selected_sheet: usize,
+    marked_columns: Vec<Vec<bool>>,
+    anonymized_sheets: Vec<bool>,
+    terms_input: String,
     load_state: LoadState,
     error: Option<String>,
+    notice: Option<String>,
     table_id: u64,
     last_dir: Option<PathBuf>,
 }
@@ -39,9 +66,14 @@ impl DataViewerApp {
 
         Self {
             loaded: None,
+            original_tables: Vec::new(),
             selected_sheet: 0,
+            marked_columns: Vec::new(),
+            anonymized_sheets: Vec::new(),
+            terms_input: settings::load_terms(),
             load_state: LoadState::Idle,
             error: None,
+            notice: None,
             table_id: 0,
             last_dir: None,
         }
@@ -56,7 +88,10 @@ impl DataViewerApp {
             .file_name()
             .and_then(|name| name.to_str())
             .map_or_else(|| path.display().to_string(), str::to_owned);
-        let last_dir = path.parent().map(Path::to_path_buf);
+        let last_dir = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map(Path::to_path_buf);
         let (sender, receiver) = mpsc::channel();
         let repaint_ctx = ctx.clone();
 
@@ -93,9 +128,21 @@ impl DataViewerApp {
 
         match result {
             Ok(file) => {
+                self.original_tables = file
+                    .sheets
+                    .iter()
+                    .map(|sheet| sheet.table.clone())
+                    .collect();
+                self.marked_columns = file
+                    .sheets
+                    .iter()
+                    .map(|sheet| vec![false; sheet.table.columns.len()])
+                    .collect();
+                self.anonymized_sheets = vec![false; file.sheets.len()];
                 self.loaded = Some(file);
                 self.selected_sheet = 0;
                 self.error = None;
+                self.notice = None;
                 self.table_id = self.table_id.wrapping_add(1);
             }
             Err(error) => self.error = Some(error),
@@ -247,80 +294,333 @@ impl DataViewerApp {
     }
 
     fn show_loaded_file(&mut self, ui: &mut egui::Ui) {
-        let Some(file) = self.loaded.as_ref() else {
+        if self
+            .loaded
+            .as_ref()
+            .is_none_or(|file| file.sheets.is_empty())
+        {
             return;
-        };
-        let sheet_count = file.sheets.len();
-        if sheet_count == 0 {
-            return;
-        }
-        if self.selected_sheet >= sheet_count {
-            self.selected_sheet = 0;
         }
 
         let mut selected_sheet = self.selected_sheet;
-        ui.horizontal_wrapped(|ui| {
-            let file_label = ui.add(
-                egui::Label::new(egui::RichText::new(&file.file_name).strong().size(16.0))
-                    .truncate(),
-            );
-            file_label.on_hover_text(file.path.display().to_string());
-
-            if file.format == FileFormat::Xlsx {
-                ui.separator();
-                if file.sheets.len() > 1 {
-                    let selected_name = file
-                        .sheets
-                        .get(selected_sheet)
-                        .map_or("", |sheet| sheet.name.as_str());
-                    egui::ComboBox::from_id_salt("sheet_selector")
-                        .selected_text(selected_name)
-                        .show_ui(ui, |ui| {
-                            for (index, sheet) in file.sheets.iter().enumerate() {
-                                ui.selectable_value(&mut selected_sheet, index, &sheet.name);
-                            }
-                        });
-                } else if let Some(sheet) = file.sheets.first() {
-                    ui.label(egui::RichText::new(format!("Sheet: {}", sheet.name)).weak());
-                }
+        {
+            let Some(file) = self.loaded.as_ref() else {
+                return;
+            };
+            if selected_sheet >= file.sheets.len() {
+                selected_sheet = 0;
             }
 
-            if let Some(sheet) = file.sheets.get(selected_sheet) {
-                ui.separator();
-                if sheet.table.is_empty() {
-                    ui.label(egui::RichText::new("Empty sheet").weak());
-                } else {
-                    ui.label(format!(
-                        "{} × {}",
-                        row_count_label(sheet.table.rows.len()),
-                        column_count_label(sheet.table.columns.len())
-                    ));
+            ui.horizontal_wrapped(|ui| {
+                let file_label = ui.add(
+                    egui::Label::new(egui::RichText::new(&file.file_name).strong().size(16.0))
+                        .truncate(),
+                );
+                file_label.on_hover_text(file.path.display().to_string());
+
+                if file.format == FileFormat::Xlsx {
+                    ui.separator();
+                    if file.sheets.len() > 1 {
+                        let selected_name = file
+                            .sheets
+                            .get(selected_sheet)
+                            .map_or("", |sheet| sheet.name.as_str());
+                        egui::ComboBox::from_id_salt("sheet_selector")
+                            .selected_text(selected_name)
+                            .show_ui(ui, |ui| {
+                                for (index, sheet) in file.sheets.iter().enumerate() {
+                                    ui.selectable_value(&mut selected_sheet, index, &sheet.name);
+                                }
+                            });
+                    } else if let Some(sheet) = file.sheets.first() {
+                        ui.label(egui::RichText::new(format!("Sheet: {}", sheet.name)).weak());
+                    }
                 }
-            }
-        });
+
+                if let Some(sheet) = file.sheets.get(selected_sheet) {
+                    ui.separator();
+                    if sheet.table.is_empty() {
+                        ui.label(egui::RichText::new("Empty sheet").weak());
+                    } else {
+                        ui.label(format!(
+                            "{} × {}",
+                            row_count_label(sheet.table.rows.len()),
+                            column_count_label(sheet.table.columns.len())
+                        ));
+                    }
+                }
+            });
+        }
 
         if selected_sheet != self.selected_sheet {
             self.selected_sheet = selected_sheet;
+            self.notice = None;
             self.table_id = self.table_id.wrapping_add(1);
         }
 
-        ui.add_space(4.0);
+        ui.add_space(6.0);
+
+        let can_save = self.anonymized_sheets.iter().any(|&value| value);
+        let can_reset = can_save
+            || self
+                .marked_columns
+                .iter()
+                .any(|marks| marks.iter().any(|&mark| mark));
+        let sheet_anonymized = self
+            .anonymized_sheets
+            .get(self.selected_sheet)
+            .copied()
+            .unwrap_or(false);
+
+        let (action, terms_changed) = {
+            let Some(file) = self.loaded.as_ref() else {
+                return;
+            };
+            let Some(sheet) = file.sheets.get(self.selected_sheet) else {
+                return;
+            };
+            let marked = self
+                .marked_columns
+                .get(self.selected_sheet)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            show_anonymization_controls(
+                ui,
+                AnonymizationPanel {
+                    terms_input: &mut self.terms_input,
+                    table: &sheet.table,
+                    marked_columns: marked,
+                    sheet_anonymized,
+                    notice: self.notice.as_deref(),
+                    can_reset,
+                    can_save,
+                },
+            )
+        };
+
+        if terms_changed {
+            self.notice = None;
+        }
+
+        if let Some(action) = action {
+            self.apply_action(action, self.selected_sheet);
+        }
+
+        ui.add_space(6.0);
         ui.separator();
         ui.add_space(4.0);
 
-        let sheet = &file.sheets[selected_sheet];
-        if sheet.table.is_empty() {
-            let offset = (ui.available_height() * 0.2).max(24.0);
-            ui.add_space(offset);
-            ui.vertical_centered(|ui| {
-                ui.label(
-                    egui::RichText::new(format!("Sheet \"{}\" is empty.", sheet.name)).strong(),
-                );
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new("There are no columns or rows to display.").weak());
-            });
-        } else {
-            show_data_table(ui, &sheet.table, self.table_id);
+        let marks_changed = {
+            let Some(file) = self.loaded.as_ref() else {
+                return;
+            };
+            let Some(sheet) = file.sheets.get(self.selected_sheet) else {
+                return;
+            };
+
+            if sheet.table.is_empty() {
+                let offset = (ui.available_height() * 0.2).max(24.0);
+                ui.add_space(offset);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("Sheet \"{}\" is empty.", sheet.name)).strong(),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new("There are no columns or rows to display.").weak(),
+                    );
+                });
+                false
+            } else {
+                let Some(marked) = self.marked_columns.get_mut(self.selected_sheet) else {
+                    return;
+                };
+                show_data_table(ui, &sheet.table, marked, self.table_id)
+            }
+        };
+
+        if marks_changed {
+            self.notice = None;
+        }
+    }
+
+    fn apply_action(&mut self, action: AnonymizeAction, selected_sheet: usize) {
+        match action {
+            AnonymizeAction::MarkMatching => self.mark_matching_columns(selected_sheet),
+            AnonymizeAction::AnonymizeMarked => self.anonymize_marked_columns(selected_sheet),
+            AnonymizeAction::SaveAs => self.save_copy_as(selected_sheet),
+            AnonymizeAction::Reset => self.reset_loaded_data(),
+        }
+    }
+
+    fn mark_matching_columns(&mut self, selected_sheet: usize) {
+        self.error = None;
+
+        let terms = anonymize::parse_terms(&self.terms_input);
+        if terms.is_empty() {
+            self.notice = Some("Enter at least one search term to mark columns.".to_owned());
+            return;
+        }
+
+        if let Err(error) = settings::save_terms(&self.terms_input) {
+            self.error = Some(error);
+        }
+
+        let matches = {
+            let Some(file) = self.loaded.as_ref() else {
+                return;
+            };
+            file.sheets
+                .get(selected_sheet)
+                .map(|sheet| anonymize::matching_columns(&sheet.table.columns, &terms))
+                .unwrap_or_default()
+        };
+
+        if let Some(marks) = self.marked_columns.get_mut(selected_sheet) {
+            marks.fill(false);
+            for index in &matches {
+                if let Some(mark) = marks.get_mut(*index) {
+                    *mark = true;
+                }
+            }
+        }
+
+        self.notice = Some(match matches.len() {
+            0 => "No matching columns found for the current terms.".to_owned(),
+            1 => "Marked 1 matching column.".to_owned(),
+            count => format!("Marked {count} matching columns."),
+        });
+    }
+
+    fn anonymize_marked_columns(&mut self, selected_sheet: usize) {
+        self.error = None;
+
+        let marked: Vec<usize> = self
+            .marked_columns
+            .get(selected_sheet)
+            .map(|marks| {
+                marks
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, &mark)| mark.then_some(index))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if marked.is_empty() {
+            self.notice = Some("Mark at least one column before anonymizing.".to_owned());
+            return;
+        }
+
+        let outcome = {
+            let Some(file) = self.loaded.as_mut() else {
+                return;
+            };
+            let Some(sheet) = file.sheets.get_mut(selected_sheet) else {
+                return;
+            };
+            anonymize::anonymize_table(&mut sheet.table, &marked)
+        };
+
+        if outcome.cells == 0 {
+            self.notice = Some("The marked columns contain no non-empty cells.".to_owned());
+            return;
+        }
+
+        if let Some(flag) = self.anonymized_sheets.get_mut(selected_sheet) {
+            *flag = true;
+        }
+        self.table_id = self.table_id.wrapping_add(1);
+        self.notice = Some(format!(
+            "Anonymized {} {} ({} non-empty {}).",
+            outcome.columns,
+            if outcome.columns == 1 {
+                "column"
+            } else {
+                "columns"
+            },
+            outcome.cells,
+            if outcome.cells == 1 { "cell" } else { "cells" }
+        ));
+    }
+
+    fn reset_loaded_data(&mut self) {
+        self.error = None;
+
+        {
+            let original_tables = &self.original_tables;
+            if let Some(file) = self.loaded.as_mut()
+                && file.sheets.len() == original_tables.len()
+            {
+                for (sheet, original) in file.sheets.iter_mut().zip(original_tables) {
+                    sheet.table = original.clone();
+                }
+            }
+        }
+
+        for marks in &mut self.marked_columns {
+            marks.fill(false);
+        }
+        self.anonymized_sheets.fill(false);
+
+        self.notice = Some("Restored originally loaded data and cleared all marks.".to_owned());
+        self.table_id = self.table_id.wrapping_add(1);
+    }
+
+    fn save_copy_as(&mut self, selected_sheet: usize) {
+        self.error = None;
+
+        let (chosen_path, fallback_format) = {
+            let Some(file) = self.loaded.as_ref() else {
+                return;
+            };
+            let dialog = rfd::FileDialog::new()
+                .set_title("Save anonymized copy")
+                .set_file_name(export::default_save_file_name(file));
+            let mut dialog = match file.format {
+                FileFormat::Csv => dialog
+                    .add_filter("CSV file (.csv)", &["csv"])
+                    .add_filter("Excel workbook (.xlsx)", &["xlsx"]),
+                FileFormat::Xlsx => dialog
+                    .add_filter("Excel workbook (.xlsx)", &["xlsx"])
+                    .add_filter("CSV file (.csv)", &["csv"]),
+            };
+            if let Some(directory) = file
+                .path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+            {
+                dialog = dialog.set_directory(directory);
+            }
+            let Some(path) = dialog.save_file() else {
+                return;
+            };
+            (path, file.format)
+        };
+
+        let (path, format) = match export::resolve_export_target(&chosen_path, fallback_format) {
+            Ok(target) => target,
+            Err(error) => {
+                self.error = Some(error);
+                self.notice = None;
+                return;
+            }
+        };
+
+        let result = {
+            let Some(file) = self.loaded.as_ref() else {
+                return;
+            };
+            export::save_copy(&path, format, file, selected_sheet)
+        };
+
+        match result {
+            Ok(()) => {
+                self.notice = Some(format!("Saved anonymized copy to \"{}\".", path.display()));
+            }
+            Err(error) => {
+                self.error = Some(error);
+                self.notice = None;
+            }
         }
     }
 
@@ -373,6 +673,10 @@ impl eframe::App for DataViewerApp {
         });
         self.show_drop_overlay(&ctx);
     }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let _ = settings::save_terms(&self.terms_input);
+    }
 }
 
 fn primary_button(text: &str) -> egui::Button<'static> {
@@ -385,7 +689,136 @@ fn primary_button(text: &str) -> egui::Button<'static> {
     .corner_radius(6.0)
 }
 
-fn show_data_table(ui: &mut egui::Ui, table: &DataTable, table_id: u64) {
+fn show_anonymization_controls(
+    ui: &mut egui::Ui,
+    panel: AnonymizationPanel<'_>,
+) -> (Option<AnonymizeAction>, bool) {
+    let AnonymizationPanel {
+        terms_input,
+        table,
+        marked_columns,
+        sheet_anonymized,
+        notice,
+        can_reset,
+        can_save,
+    } = panel;
+    let mut action = None;
+    let mut terms_changed = false;
+
+    let marked_count = marked_columns.iter().filter(|&&mark| mark).count();
+    let has_columns = !table.columns.is_empty();
+    let has_rows = !table.rows.is_empty();
+
+    let frame = egui::Frame::new()
+        .fill(ui.visuals().faint_bg_color)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::symmetric(10, 8));
+
+    frame.show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Search terms").strong());
+            let response = ui.add(
+                egui::TextEdit::singleline(terms_input)
+                    .hint_text("name, address, phone, ...")
+                    .desired_width(ui.available_width()),
+            );
+            terms_changed = response.changed();
+        });
+        ui.label(
+            egui::RichText::new(
+                "Comma-separated terms. Matching is case-insensitive against column headers; Column 1 is never anonymized.",
+            )
+            .small()
+            .weak(),
+        );
+        ui.add_space(6.0);
+
+        ui.horizontal_wrapped(|ui| {
+            let mark_button = ui.add_enabled(has_columns, egui::Button::new("Mark matching columns"));
+            let mark_button = if has_columns {
+                mark_button.on_hover_text(
+                    "Select matching columns for the current sheet (replaces existing marks).",
+                )
+            } else {
+                mark_button.on_disabled_hover_text("This sheet has no columns.")
+            };
+            if mark_button.clicked() {
+                action = Some(AnonymizeAction::MarkMatching);
+            }
+
+            let anonymize_enabled = marked_count > 0 && has_rows;
+            let anonymize_button =
+                ui.add_enabled(anonymize_enabled, primary_button("Anonymize marked columns"));
+            let anonymize_button = if anonymize_enabled {
+                anonymize_button.on_hover_text("Replace the cells in marked columns.")
+            } else if marked_count == 0 {
+                anonymize_button.on_disabled_hover_text("Mark at least one column first.")
+            } else {
+                anonymize_button.on_disabled_hover_text("This sheet has no data rows.")
+            };
+            if anonymize_button.clicked() {
+                action = Some(AnonymizeAction::AnonymizeMarked);
+            }
+
+            let save_button = ui.add_enabled(can_save, egui::Button::new("Save as…"));
+            let save_button = if can_save {
+                save_button.on_hover_text("Save an anonymized copy as .xlsx or .csv.")
+            } else {
+                save_button.on_disabled_hover_text("Anonymize at least one sheet before saving.")
+            };
+            if save_button.clicked() {
+                action = Some(AnonymizeAction::SaveAs);
+            }
+
+            let reset_button = ui.add_enabled(can_reset, egui::Button::new("Reset"));
+            let reset_button = if can_reset {
+                reset_button.on_hover_text("Restore the originally loaded data and clear all marks.")
+            } else {
+                reset_button.on_disabled_hover_text("Nothing to reset.")
+            };
+            if reset_button.clicked() {
+                action = Some(AnonymizeAction::Reset);
+            }
+
+            ui.separator();
+            if marked_count == 0 {
+                ui.label(egui::RichText::new("No columns marked").weak());
+            } else {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} {} marked",
+                        marked_count,
+                        if marked_count == 1 {
+                            "column"
+                        } else {
+                            "columns"
+                        }
+                    ))
+                    .strong(),
+                );
+            }
+            if sheet_anonymized {
+                ui.separator();
+                ui.label(egui::RichText::new("Anonymized").color(ACCENT).strong());
+            }
+        });
+
+        if let Some(notice) = notice {
+            ui.add_space(2.0);
+            ui.add(egui::Label::new(egui::RichText::new(notice).small()).wrap());
+        }
+    });
+
+    (action, terms_changed)
+}
+
+fn show_data_table(
+    ui: &mut egui::Ui,
+    table: &DataTable,
+    marked_columns: &mut [bool],
+    table_id: u64,
+) -> bool {
     let row_number_width = row_number_column_width(table.rows.len());
     let column_widths: Vec<f32> = table
         .columns
@@ -393,6 +826,7 @@ fn show_data_table(ui: &mut egui::Ui, table: &DataTable, table_id: u64) {
         .enumerate()
         .map(|(column_index, header)| estimate_column_width(header, &table.rows, column_index))
         .collect();
+    let mut marks_changed = false;
 
     egui::ScrollArea::horizontal()
         .id_salt(("data_table_hscroll", table_id))
@@ -420,13 +854,47 @@ fn show_data_table(ui: &mut egui::Ui, table: &DataTable, table_id: u64) {
                     header.col(|ui| {
                         ui.add(egui::Label::new(egui::RichText::new("#").strong()).truncate());
                     });
-                    for column_name in &table.columns {
+                    for (column_index, column_name) in table.columns.iter().enumerate() {
                         header.col(|ui| {
-                            let response = ui.add(
-                                egui::Label::new(egui::RichText::new(column_name).strong())
-                                    .truncate(),
-                            );
-                            response.on_hover_text(column_name.as_str());
+                            if column_index == 0 {
+                                let mut locked = false;
+                                ui.add_enabled(false, egui::Checkbox::without_text(&mut locked))
+                                    .on_disabled_hover_text(
+                                        "Column 1 is used as the anonymization prefix and cannot be anonymized.",
+                                    );
+                                let response = ui.add(
+                                    egui::Label::new(egui::RichText::new(column_name).strong())
+                                        .truncate(),
+                                );
+                                response.on_hover_text(column_name.as_str());
+                                return;
+                            }
+
+                            let (is_marked, toggled) =
+                                if let Some(mark) = marked_columns.get_mut(column_index) {
+                                    let response =
+                                        ui.add(egui::Checkbox::without_text(mark));
+                                    (*mark, response.changed())
+                                } else {
+                                    (false, false)
+                                };
+                            if toggled {
+                                marks_changed = true;
+                            }
+
+                            let label = if is_marked {
+                                egui::RichText::new(column_name).strong().color(ACCENT)
+                            } else {
+                                egui::RichText::new(column_name).strong()
+                            };
+                            let response =
+                                ui.add(egui::Label::new(label).truncate());
+                            let tooltip = if is_marked {
+                                format!("{column_name}\nMarked for anonymization")
+                            } else {
+                                column_name.clone()
+                            };
+                            response.on_hover_text(tooltip);
                         });
                     }
                 })
@@ -454,6 +922,8 @@ fn show_data_table(ui: &mut egui::Ui, table: &DataTable, table_id: u64) {
                     });
                 });
         });
+
+    marks_changed
 }
 
 fn row_count_label(count: usize) -> String {
@@ -470,7 +940,7 @@ fn row_number_column_width(row_count: usize) -> f32 {
 }
 
 fn estimate_column_width(header: &str, rows: &[Vec<String>], column_index: usize) -> f32 {
-    let mut width = estimated_text_width(header);
+    let mut width = estimated_text_width(header) + CHECKBOX_EXTRA_WIDTH;
     for row in rows.iter().take(SAMPLE_ROWS_FOR_WIDTH) {
         if let Some(cell) = row.get(column_index) {
             width = width.max(estimated_text_width(cell));
