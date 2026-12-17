@@ -2,9 +2,9 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use rust_xlsxwriter::Workbook;
+use rust_xlsxwriter::{Workbook, Worksheet};
 
-use crate::import::{DataTable, FileFormat, LoadedFile};
+use crate::import::{FileFormat, LoadedFile, Sheet};
 
 pub fn default_save_file_name(file: &LoadedFile) -> String {
     let stem = file
@@ -51,19 +51,19 @@ pub fn save_copy(
                 .sheets
                 .get(selected_sheet)
                 .ok_or_else(|| "Could not find the current sheet to export.".to_owned())?;
-            if sheet.table.is_empty() {
+            if sheet.raw_rows.is_empty() {
                 return Err(
                     "The current sheet is empty. Switch to a non-empty sheet or save as XLSX."
                         .to_owned(),
                 );
             }
-            write_csv(path, &sheet.table)
+            write_csv(path, sheet)
         }
         FileFormat::Xlsx => write_xlsx(path, file),
     }
 }
 
-fn write_csv(path: &Path, table: &DataTable) -> Result<(), String> {
+fn write_csv(path: &Path, sheet: &Sheet) -> Result<(), String> {
     let file = File::create(path)
         .map_err(|error| format!("Could not create \"{}\": {error}", path.display()))?;
     let mut writer = BufWriter::new(file);
@@ -72,10 +72,17 @@ fn write_csv(path: &Path, table: &DataTable) -> Result<(), String> {
         .map_err(|error| format!("Could not write \"{}\": {error}", path.display()))?;
 
     let mut csv_writer = csv::WriterBuilder::new().from_writer(writer);
-    csv_writer
-        .write_record(table.columns.iter().map(String::as_str))
-        .map_err(|error| format!("Could not write \"{}\": {error}", path.display()))?;
-    for row in &table.rows {
+    for row in sheet.preamble_rows() {
+        csv_writer
+            .write_record(row.iter().map(String::as_str))
+            .map_err(|error| format!("Could not write \"{}\": {error}", path.display()))?;
+    }
+    if !sheet.table.columns.is_empty() {
+        csv_writer
+            .write_record(sheet.table.columns.iter().map(String::as_str))
+            .map_err(|error| format!("Could not write \"{}\": {error}", path.display()))?;
+    }
+    for row in &sheet.table.rows {
         csv_writer
             .write_record(row.iter().map(String::as_str))
             .map_err(|error| format!("Could not write \"{}\": {error}", path.display()))?;
@@ -96,29 +103,26 @@ fn write_xlsx(path: &Path, file: &LoadedFile) -> Result<(), String> {
                 .map_err(|error| format!("Could not write sheet \"{}\": {error}", sheet.name))?;
         }
 
-        for (column_index, header) in sheet.table.columns.iter().enumerate() {
-            let column = u16::try_from(column_index)
-                .map_err(|_| "Too many columns to export to XLSX.".to_owned())?;
-            worksheet
-                .write_string(0, column, header.as_str())
-                .map_err(|error| format!("Could not write sheet \"{}\": {error}", sheet.name))?;
+        let base_row = sheet.first_row.saturating_sub(1);
+        for (raw_index, row) in sheet.preamble_rows().iter().enumerate() {
+            let row_number = xlsx_row_number(base_row.saturating_add(raw_index))?;
+            write_xlsx_row(worksheet, row_number, row, &sheet.name)?;
         }
 
+        let header_row_number = xlsx_row_number(base_row.saturating_add(sheet.header_row))?;
+        if !sheet.table.columns.is_empty() {
+            write_xlsx_row(
+                worksheet,
+                header_row_number,
+                &sheet.table.columns,
+                &sheet.name,
+            )?;
+        }
+
+        let first_data_row = header_row_number as usize + 1;
         for (row_index, row) in sheet.table.rows.iter().enumerate() {
-            let row_number = u32::try_from(row_index + 1)
-                .map_err(|_| "Too many rows to export to XLSX.".to_owned())?;
-            for (column_index, cell) in row.iter().enumerate() {
-                if cell.is_empty() {
-                    continue;
-                }
-                let column = u16::try_from(column_index)
-                    .map_err(|_| "Too many columns to export to XLSX.".to_owned())?;
-                worksheet
-                    .write_string(row_number, column, cell.as_str())
-                    .map_err(|error| {
-                        format!("Could not write sheet \"{}\": {error}", sheet.name)
-                    })?;
-            }
+            let row_number = xlsx_row_number(first_data_row.saturating_add(row_index))?;
+            write_xlsx_row(worksheet, row_number, row, &sheet.name)?;
         }
     }
 
@@ -127,10 +131,33 @@ fn write_xlsx(path: &Path, file: &LoadedFile) -> Result<(), String> {
         .map_err(|error| format!("Could not save \"{}\": {error}", path.display()))
 }
 
+fn xlsx_row_number(zero_based_row: usize) -> Result<u32, String> {
+    u32::try_from(zero_based_row).map_err(|_| "Too many rows to export to XLSX.".to_owned())
+}
+
+fn write_xlsx_row(
+    worksheet: &mut Worksheet,
+    row_number: u32,
+    cells: &[String],
+    sheet_name: &str,
+) -> Result<(), String> {
+    for (column_index, cell) in cells.iter().enumerate() {
+        if cell.is_empty() {
+            continue;
+        }
+        let column = u16::try_from(column_index)
+            .map_err(|_| "Too many columns to export to XLSX.".to_owned())?;
+        worksheet
+            .write_string(row_number, column, cell.as_str())
+            .map_err(|error| format!("Could not write sheet \"{sheet_name}\": {error}"))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import;
+    use crate::import::{self, DataTable};
     use std::fs;
 
     fn temp_path(name: &str) -> PathBuf {
@@ -147,46 +174,80 @@ mod tests {
     }
 
     fn sample_loaded_file() -> LoadedFile {
+        let sales_table = DataTable {
+            columns: vec![
+                "ID".to_owned(),
+                "Customer Name".to_owned(),
+                "Phone".to_owned(),
+            ],
+            rows: vec![
+                vec![
+                    "C001".to_owned(),
+                    "C001_Customer Name".to_owned(),
+                    "C001_Phone".to_owned(),
+                ],
+                vec![
+                    "C002".to_owned(),
+                    "C002_Customer Name".to_owned(),
+                    "C002_Phone".to_owned(),
+                ],
+            ],
+        };
+        let sales_raw_rows = vec![
+            sales_table.columns.clone(),
+            sales_table.rows[0].clone(),
+            sales_table.rows[1].clone(),
+        ];
+        let notes_table = DataTable {
+            columns: vec!["Text".to_owned()],
+            rows: vec![vec!["Hello, \"world\"\nnext line".to_owned()]],
+        };
+        let notes_raw_rows = vec![notes_table.columns.clone(), notes_table.rows[0].clone()];
+
         LoadedFile {
             path: PathBuf::from("/tmp/source.xlsx"),
             file_name: "source.xlsx".to_owned(),
             format: FileFormat::Xlsx,
             sheets: vec![
-                import::Sheet {
+                Sheet {
                     name: "Sales".to_owned(),
-                    table: DataTable {
-                        columns: vec![
-                            "ID".to_owned(),
-                            "Customer Name".to_owned(),
-                            "Phone".to_owned(),
-                        ],
-                        rows: vec![
-                            vec![
-                                "C001".to_owned(),
-                                "C001_Customer Name".to_owned(),
-                                "C001_Phone".to_owned(),
-                            ],
-                            vec![
-                                "C002".to_owned(),
-                                "C002_Customer Name".to_owned(),
-                                "C002_Phone".to_owned(),
-                            ],
-                        ],
-                    },
+                    raw_rows: sales_raw_rows,
+                    first_row: 1,
+                    header_row: 0,
+                    table: sales_table,
                 },
-                import::Sheet {
+                Sheet {
                     name: "Notes".to_owned(),
-                    table: DataTable {
-                        columns: vec!["Text".to_owned()],
-                        rows: vec![vec!["Hello, \"world\"\nnext line".to_owned()]],
-                    },
+                    raw_rows: notes_raw_rows,
+                    first_row: 1,
+                    header_row: 0,
+                    table: notes_table,
                 },
-                import::Sheet {
+                Sheet {
                     name: "Empty".to_owned(),
+                    raw_rows: Vec::new(),
+                    first_row: 1,
+                    header_row: 0,
                     table: DataTable::default(),
                 },
             ],
         }
+    }
+
+    fn preamble_sheet(first_row: usize) -> Sheet {
+        let raw_rows = vec![
+            vec!["Report Title".to_owned(), String::new(), String::new()],
+            vec![
+                "Generated".to_owned(),
+                "2026-12-17".to_owned(),
+                String::new(),
+            ],
+            vec!["ID".to_owned(), "Name".to_owned(), "Phone".to_owned()],
+            vec!["P001".to_owned(), "Alice".to_owned(), "555".to_owned()],
+        ];
+        let mut sheet = Sheet::from_raw_rows("Report".to_owned(), raw_rows, first_row);
+        assert!(sheet.set_header_row(2));
+        sheet
     }
 
     #[test]
@@ -262,5 +323,67 @@ mod tests {
             assert_eq!(actual.name, expected.name);
             assert_eq!(actual.table, expected.table);
         }
+    }
+
+    #[test]
+    fn csv_export_includes_rows_above_header() {
+        let sheet = preamble_sheet(1);
+        let file = LoadedFile {
+            path: PathBuf::from("/tmp/report.csv"),
+            file_name: "report.csv".to_owned(),
+            format: FileFormat::Csv,
+            sheets: vec![sheet],
+        };
+        let path = temp_path("preamble.csv");
+
+        save_copy(&path, FileFormat::Csv, &file, 0).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        fs::remove_file(&path).ok();
+        let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap();
+
+        let mut reader = csv::ReaderBuilder::new()
+            .has_headers(false)
+            .from_reader(bytes);
+        let records: Vec<Vec<String>> = reader
+            .records()
+            .map(|record| {
+                record
+                    .unwrap()
+                    .iter()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+
+        assert_eq!(
+            records,
+            [
+                ["Report Title", "", ""],
+                ["Generated", "2026-12-17", ""],
+                ["ID", "Name", "Phone"],
+                ["P001", "Alice", "555"],
+            ]
+        );
+    }
+
+    #[test]
+    fn xlsx_export_includes_preamble_and_preserves_row_positions() {
+        let sheet = preamble_sheet(3);
+        let expected_raw_rows = sheet.raw_rows.clone();
+        let file = LoadedFile {
+            path: PathBuf::from("/tmp/report.xlsx"),
+            file_name: "report.xlsx".to_owned(),
+            format: FileFormat::Xlsx,
+            sheets: vec![sheet],
+        };
+        let path = temp_path("preamble.xlsx");
+
+        save_copy(&path, FileFormat::Xlsx, &file, 0).unwrap();
+        let loaded = import::load_file(&path).unwrap();
+        fs::remove_file(&path).ok();
+
+        assert_eq!(loaded.sheets.len(), 1);
+        assert_eq!(loaded.sheets[0].first_row, 3);
+        assert_eq!(loaded.sheets[0].raw_rows, expected_raw_rows);
     }
 }

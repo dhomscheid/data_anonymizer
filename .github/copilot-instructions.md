@@ -42,6 +42,10 @@ strictly when suggesting or running commands.
 7. The container runs **Arch Linux**; its package manager is `pacman` (invoked
    with `sudo` inside the container).
 
+8. Before you start coding analyze the Message in full and ask questions or unclear points.
+9. Suggest a step for step plan before you start and wait for the users approval for the plan.
+
+
 ## Running commands
 
 Preferred form for a single command:

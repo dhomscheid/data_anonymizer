@@ -37,7 +37,62 @@ impl DataTable {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sheet {
     pub name: String,
+    pub raw_rows: Vec<Vec<String>>,
+    pub first_row: usize,
+    pub header_row: usize,
     pub table: DataTable,
+}
+
+impl Sheet {
+    pub fn from_raw_rows(name: String, mut raw_rows: Vec<Vec<String>>, first_row: usize) -> Self {
+        trim_trailing_blank_rows(&mut raw_rows);
+        let header_row = first_non_blank_row(&raw_rows).unwrap_or(0);
+        let table = table_for_header(&raw_rows, header_row);
+        Self {
+            name,
+            raw_rows,
+            first_row: first_row.max(1),
+            header_row,
+            table,
+        }
+    }
+
+    pub fn row_number(&self, raw_index: usize) -> usize {
+        self.first_row.saturating_add(raw_index)
+    }
+
+    pub fn header_row_number(&self) -> usize {
+        self.row_number(self.header_row)
+    }
+
+    pub fn first_data_row_number(&self) -> usize {
+        self.header_row_number().saturating_add(1)
+    }
+
+    pub fn last_row_number(&self) -> usize {
+        self.raw_rows
+            .len()
+            .checked_sub(1)
+            .map_or(self.first_row, |last| self.row_number(last))
+    }
+
+    pub fn preamble_rows(&self) -> &[Vec<String>] {
+        let end = self.header_row.min(self.raw_rows.len());
+        &self.raw_rows[..end]
+    }
+
+    pub fn set_header_row(&mut self, raw_index: usize) -> bool {
+        if raw_index >= self.raw_rows.len() || raw_index == self.header_row {
+            return false;
+        }
+        self.header_row = raw_index;
+        self.rebuild_table();
+        true
+    }
+
+    pub fn rebuild_table(&mut self) {
+        self.table = table_for_header(&self.raw_rows, self.header_row);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,12 +133,9 @@ pub fn load_file(path: &Path) -> Result<LoadedFile, String> {
         .map_err(|error| format!("Could not open \"{}\": {error}", path.display()))?;
     let sheets = match format {
         FileFormat::Csv => {
-            let table = parse_csv(BufReader::new(file))
+            let sheet = parse_csv(BufReader::new(file))
                 .map_err(|error| format!("Could not read \"{file_name}\": {error}"))?;
-            vec![Sheet {
-                name: "CSV".to_owned(),
-                table,
-            }]
+            vec![sheet]
         }
         FileFormat::Xlsx => parse_xlsx(BufReader::new(file))
             .map_err(|error| format!("Could not read \"{file_name}\": {error}"))?,
@@ -97,7 +149,7 @@ pub fn load_file(path: &Path) -> Result<LoadedFile, String> {
     })
 }
 
-fn parse_csv<R: Read + Seek>(mut reader: R) -> Result<DataTable, String> {
+fn parse_csv<R: Read + Seek>(mut reader: R) -> Result<Sheet, String> {
     let delimiter = detect_delimiter(&mut reader)?;
     let mut csv_reader = csv::ReaderBuilder::new()
         .delimiter(delimiter)
@@ -124,11 +176,11 @@ fn parse_csv<R: Read + Seek>(mut reader: R) -> Result<DataTable, String> {
         raw_rows.push(row);
     }
 
-    let table = table_from_rows(raw_rows);
-    if table.is_empty() {
+    let sheet = Sheet::from_raw_rows("CSV".to_owned(), raw_rows, 1);
+    if sheet.raw_rows.is_empty() {
         return Err("The CSV file is empty.".to_owned());
     }
-    Ok(table)
+    Ok(sheet)
 }
 
 fn decode_csv_field(bytes: &[u8]) -> String {
@@ -205,54 +257,58 @@ fn parse_xlsx<R: Read + Seek>(reader: R) -> Result<Vec<Sheet>, String> {
         let range = workbook
             .worksheet_range(&sheet_name)
             .map_err(|error| format!("Could not read sheet \"{sheet_name}\": {error}"))?;
+        let first_row = range.start().map_or(1, |(row, _)| {
+            usize::try_from(row).unwrap_or(0).saturating_add(1)
+        });
         let raw_rows = range
             .rows()
             .map(|row| row.iter().map(cell_to_string).collect())
             .collect();
-        sheets.push(Sheet {
-            name: sheet_name,
-            table: table_from_rows(raw_rows),
-        });
+        sheets.push(Sheet::from_raw_rows(sheet_name, raw_rows, first_row));
     }
     Ok(sheets)
 }
 
-fn table_from_rows(mut raw_rows: Vec<Vec<String>>) -> DataTable {
+fn trim_trailing_blank_rows(raw_rows: &mut Vec<Vec<String>>) {
     while raw_rows
         .last()
         .is_some_and(|row| row.iter().all(|cell| cell.trim().is_empty()))
     {
         raw_rows.pop();
     }
+}
 
-    let Some(first_non_blank) = raw_rows
+fn first_non_blank_row(raw_rows: &[Vec<String>]) -> Option<usize> {
+    raw_rows
         .iter()
         .position(|row| row.iter().any(|cell| !cell.trim().is_empty()))
-    else {
+}
+
+fn non_empty_width(row: &[String]) -> usize {
+    row.iter()
+        .rposition(|cell| !cell.trim().is_empty())
+        .map_or(0, |index| index + 1)
+}
+
+fn table_for_header(raw_rows: &[Vec<String>], header_row: usize) -> DataTable {
+    if header_row >= raw_rows.len() {
         return DataTable::default();
-    };
-    if first_non_blank > 0 {
-        raw_rows.drain(..first_non_blank);
     }
 
-    let width = raw_rows
+    let relevant = &raw_rows[header_row..];
+    let width = relevant
         .iter()
-        .map(|row| {
-            row.iter()
-                .rposition(|cell| !cell.trim().is_empty())
-                .map_or(0, |index| index + 1)
-        })
+        .map(|row| non_empty_width(row))
         .max()
         .unwrap_or(0);
     if width == 0 {
         return DataTable::default();
     }
 
-    let mut rows_iter = raw_rows.into_iter();
-    let header_row = rows_iter.next().unwrap_or_default();
+    let header = &relevant[0];
     let columns = (0..width)
         .map(|index| {
-            let name = header_row
+            let name = header
                 .get(index)
                 .map(|cell| cell.trim())
                 .unwrap_or_default();
@@ -264,8 +320,10 @@ fn table_from_rows(mut raw_rows: Vec<Vec<String>>) -> DataTable {
         })
         .collect();
 
-    let rows = rows_iter
-        .map(|mut row| {
+    let rows = relevant[1..]
+        .iter()
+        .map(|row| {
+            let mut row = row.clone();
             row.resize(width, String::new());
             row.truncate(width);
             row
@@ -338,10 +396,13 @@ mod tests {
     use super::*;
     use std::io::{Cursor, Write};
 
+    fn csv_table(csv: &[u8]) -> DataTable {
+        parse_csv(Cursor::new(csv)).unwrap().table
+    }
+
     #[test]
     fn csv_parses_headers_and_rows() {
-        let csv = "Name,City,Age\nAlice,Berlin,30\nBob,Paris,42\n";
-        let table = parse_csv(Cursor::new(csv.as_bytes())).unwrap();
+        let table = csv_table(b"Name,City,Age\nAlice,Berlin,30\nBob,Paris,42\n");
 
         assert_eq!(table.columns, ["Name", "City", "Age"]);
         assert_eq!(
@@ -353,7 +414,7 @@ mod tests {
     #[test]
     fn csv_autodetects_semicolon_with_bom_and_quoted_commas() {
         let csv = "\u{feff}Name;Amount;Note\n\"Smith, Alice\";\"1,50\";\"a;b\"\n";
-        let table = parse_csv(Cursor::new(csv.as_bytes())).unwrap();
+        let table = csv_table(csv.as_bytes());
 
         assert_eq!(table.columns, ["Name", "Amount", "Note"]);
         assert_eq!(table.rows, [["Smith, Alice", "1,50", "a;b"]]);
@@ -361,8 +422,7 @@ mod tests {
 
     #[test]
     fn csv_pads_short_rows_and_adds_columns_for_wide_rows() {
-        let csv = "A,,C\n1,2\n3,4,5,6\n";
-        let table = parse_csv(Cursor::new(csv.as_bytes())).unwrap();
+        let table = csv_table(b"A,,C\n1,2\n3,4,5,6\n");
 
         assert_eq!(table.columns, ["A", "Column 2", "C", "Column 4"]);
         assert_eq!(table.rows, [["1", "2", "", ""], ["3", "4", "5", "6"]]);
@@ -370,8 +430,7 @@ mod tests {
 
     #[test]
     fn csv_falls_back_to_windows_1252_for_non_utf8_bytes() {
-        let csv = b"Name,City\nJ\xf6rg,K\xf6ln\n";
-        let table = parse_csv(Cursor::new(csv)).unwrap();
+        let table = csv_table(b"Name,City\nJ\xf6rg,K\xf6ln\n");
 
         assert_eq!(table.rows, [["Jörg", "Köln"]]);
     }
@@ -383,17 +442,71 @@ mod tests {
     }
 
     #[test]
-    fn table_trims_trailing_blanks_and_skips_leading_blank_rows() {
-        let table = table_from_rows(vec![
+    fn csv_can_use_a_later_row_as_header() {
+        let mut sheet = parse_csv(Cursor::new(
+            b"Report Title\nGenerated,2026-12-17\nID,Name,Phone\nP001,Alice,555\n",
+        ))
+        .unwrap();
+
+        assert!(sheet.set_header_row(2));
+        assert_eq!(sheet.preamble_rows().len(), 2);
+        assert_eq!(sheet.header_row_number(), 3);
+        assert_eq!(sheet.first_data_row_number(), 4);
+        assert_eq!(sheet.table.columns, ["ID", "Name", "Phone"]);
+        assert_eq!(sheet.table.rows, [["P001", "Alice", "555"]]);
+    }
+
+    #[test]
+    fn sheet_trims_trailing_blanks_and_defaults_to_first_non_blank_header() {
+        let raw_rows = vec![
             vec![],
             vec![" ".to_owned(), String::new()],
             vec!["Name".to_owned(), " Value ".to_owned(), String::new()],
             vec!["Alice".to_owned(), "1".to_owned(), String::new()],
             vec![String::new(), " ".to_owned(), String::new()],
-        ]);
+        ];
+        let sheet = Sheet::from_raw_rows("Test".to_owned(), raw_rows, 7);
 
-        assert_eq!(table.columns, ["Name", "Value"]);
-        assert_eq!(table.rows, [["Alice", "1"]]);
+        assert_eq!(sheet.header_row, 2);
+        assert_eq!(sheet.header_row_number(), 9);
+        assert_eq!(sheet.first_data_row_number(), 10);
+        assert_eq!(sheet.preamble_rows().len(), 2);
+        assert_eq!(sheet.table.columns, ["Name", "Value"]);
+        assert_eq!(sheet.table.rows, [["Alice", "1"]]);
+    }
+
+    #[test]
+    fn sheet_can_switch_header_row_and_keeps_preamble_rows() {
+        let raw_rows = vec![
+            vec!["Report".to_owned()],
+            vec!["Generated".to_owned(), "2026".to_owned()],
+            vec!["ID".to_owned(), "Name".to_owned(), "Phone".to_owned()],
+            vec!["P001".to_owned(), "Alice".to_owned(), "555".to_owned()],
+        ];
+        let mut sheet = Sheet::from_raw_rows("Test".to_owned(), raw_rows, 3);
+
+        assert_eq!(sheet.header_row, 0);
+
+        assert!(sheet.set_header_row(2));
+        assert_eq!(sheet.header_row_number(), 5);
+        assert_eq!(sheet.first_data_row_number(), 6);
+        assert_eq!(sheet.preamble_rows().len(), 2);
+        assert_eq!(sheet.table.columns, ["ID", "Name", "Phone"]);
+        assert_eq!(sheet.table.rows, [["P001", "Alice", "555"]]);
+    }
+
+    #[test]
+    fn rebuilding_table_restores_raw_data_after_anonymization() {
+        let raw_rows = vec![
+            vec!["ID".to_owned(), "Name".to_owned()],
+            vec!["C001".to_owned(), "Alice".to_owned()],
+        ];
+        let mut sheet = Sheet::from_raw_rows("Test".to_owned(), raw_rows, 1);
+        sheet.table.rows[0][1] = "C001_Name".to_owned();
+
+        sheet.rebuild_table();
+
+        assert_eq!(sheet.table.rows, [["C001", "Alice"]]);
     }
 
     #[test]
@@ -447,6 +560,8 @@ mod tests {
 
         let people = &loaded.sheets[0];
         assert_eq!(people.name, "People");
+        assert_eq!(people.first_row, 1);
+        assert_eq!(people.header_row, 0);
         assert_eq!(people.table.columns, ["Name", "Age", "Active"]);
         assert_eq!(
             people.table.rows,
@@ -456,6 +571,7 @@ mod tests {
         let empty = &loaded.sheets[1];
         assert_eq!(empty.name, "Empty");
         assert!(empty.table.is_empty());
+        assert!(empty.raw_rows.is_empty());
     }
 
     #[test]

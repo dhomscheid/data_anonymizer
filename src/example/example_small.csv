@@ -1,0 +1,31 @@
+Customer ID,Full Name,Email Address,Phone Number,Home Address,Date of Birth,City,Department,Annual Salary,Notes
+C0001,Clara Smith,clara.smith.1@example.com,555-502-0875,4717 Willow Drive,1970-10-10,Seattle,Sales,156363,Requested updated invoice
+C0002,Bob Carter,bob.carter.2@example.com,555-604-6393,8276 Lake View Road,1979-05-28,Seattle,Support,131864,Renewal scheduled
+C0003,Zoe Miller,zoe.miller.3@example.com,555-104-4110,3979 Pine Road,1971-08-06,Miami,Operations,112989,Renewal scheduled
+C0004,Rosa Harris,rosa.harris.4@example.com,555-209-7363,3916 Lake View Road,2003-06-20,Springfield,Marketing,126731,Referral from partner
+C0005,Mia Anderson,mia.anderson.5@example.com,555-182-9217,9193 Elm Street,1988-10-09,Miami,Sales,94023,Contact after 5 PM
+C0006,Paul Nelson,paul.nelson.6@example.com,555-580-3309,6627 Elm Street,2002-03-08,Springfield,Engineering,159685,Referral from partner
+C0007,Xavier Parker,xavier.parker.7@example.com,555-609-3560,9050 Maple Street,1971-07-18,Seattle,Legal,74357,Renewal scheduled
+C0008,David Reed,david.reed.8@example.com,555-301-1058,498 Maple Street,1971-02-02,Miami,Sales,156538,Prefers email contact
+C0009,Sam Turner,sam.turner.9@example.com,555-946-6262,4578 Willow Drive,1971-02-24,Chicago,Finance,112987,
+C0010,Kate Irwin,kate.irwin.10@example.com,555-227-8019,7066 Sunset Boulevard,1990-11-05,Boston,Engineering,78593,Referral from partner
+C0011,Victor Walker,victor.walker.11@example.com,555-570-4010,4952 Oak Avenue,1961-12-19,Portland,Engineering,62550,Renewal scheduled
+C0012,Uma Johnson,uma.johnson.12@example.com,555-812-1876,1289 Willow Drive,1978-02-25,Austin,Marketing,108771,New lead from campaign
+C0013,Ivy Lopez,ivy.lopez.13@example.com,555-156-5142,6502 Oak Avenue,1993-10-30,Portland,HR,93565,Requires follow-up
+C0014,Tina Walker,tina.walker.14@example.com,555-439-5350,5267 Cedar Lane,1991-09-19,Chicago,Engineering,42966,Prefers email contact
+C0015,Rosa Foster,rosa.foster.15@example.com,555-903-0425,7056 Hillcrest Avenue,1965-08-31,Denver,Engineering,66324,New lead from campaign
+C0016,Quinn Harris,quinn.harris.16@example.com,555-118-7309,8165 Hillcrest Avenue,2005-09-17,Denver,Marketing,44791,Renewal scheduled
+C0017,Henry Keller,henry.keller.17@example.com,555-978-9130,4008 Willow Drive,1968-10-28,Seattle,Legal,77126,Requested updated invoice
+C0018,Emma Vargas,emma.vargas.18@example.com,555-841-3070,8097 Birch Court,1992-10-12,Chicago,Sales,100615,
+C0019,Paul Keller,paul.keller.19@example.com,555-364-2947,3696 Birch Court,1964-08-27,Chicago,Support,141130,Prefers email contact
+C0020,Yara Irwin,yara.irwin.20@example.com,555-425-1782,8101 Willow Drive,1973-08-06,Seattle,Engineering,103857,Requested updated invoice
+C0021,Bob Walker,bob.walker.21@example.com,555-712-2704,5115 Hillcrest Avenue,2000-07-31,Denver,HR,160835,Prefers email contact
+C0022,Jack Harris,jack.harris.22@example.com,555-734-8945,6403 Cedar Lane,1999-09-09,Seattle,Support,71046,Contact after 5 PM
+C0023,Frank Anderson,frank.anderson.23@example.com,555-158-0432,4073 Cedar Lane,2004-08-08,Denver,Legal,118535,Contact after 5 PM
+C0024,Yara Turner,yara.turner.24@example.com,555-364-3907,9078 Elm Street,1977-02-14,Springfield,HR,155512,Contact after 5 PM
+C0025,Henry Foster,henry.foster.25@example.com,555-325-8345,2966 Elm Street,2002-04-19,Chicago,HR,128933,New lead from campaign
+C0026,Frank Lopez,frank.lopez.26@example.com,555-324-9441,8668 Pine Road,1994-05-20,Miami,Marketing,149576,Requested updated invoice
+C0027,Liam Walker,liam.walker.27@example.com,555-905-0780,5437 Sunset Boulevard,1990-02-07,Portland,Marketing,140933,
+C0028,Tina Foster,tina.foster.28@example.com,555-215-9611,8835 Maple Street,1989-04-20,Denver,Engineering,117992,New lead from campaign
+C0029,Zoe Lopez,zoe.lopez.29@example.com,555-499-0883,9120 Willow Drive,1957-03-14,Boston,HR,151179,Requested updated invoice
+C0030,Xavier Walker,xavier.walker.30@example.com,555-784-7746,768 Maple Street,1987-03-02,Austin,Sales,43047,Contact after 5 PM

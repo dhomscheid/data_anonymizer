@@ -41,6 +41,21 @@ pub fn matching_columns(columns: &[String], terms: &[String]) -> Vec<usize> {
         .collect()
 }
 
+pub fn matching_marks(columns_per_sheet: &[&[String]], terms: &[String]) -> Vec<Vec<bool>> {
+    columns_per_sheet
+        .iter()
+        .map(|columns| {
+            let mut marks = vec![false; columns.len()];
+            for index in matching_columns(columns, terms) {
+                if let Some(mark) = marks.get_mut(index) {
+                    *mark = true;
+                }
+            }
+            marks
+        })
+        .collect()
+}
+
 pub fn anonymize_table(table: &mut DataTable, marked_columns: &[usize]) -> AnonymizeOutcome {
     let mut indices: Vec<usize> = marked_columns
         .iter()
@@ -126,6 +141,25 @@ mod tests {
         let columns = ["ID".to_owned(), "Department".to_owned()];
         assert!(matching_columns(&columns, &[]).is_empty());
         assert!(matching_columns(&columns, &parse_terms("phone")).is_empty());
+    }
+
+    #[test]
+    fn matching_marks_checks_every_sheet_and_resets_existing_marks() {
+        let people = ["ID", "Name", "Phone", "City"].map(str::to_owned);
+        let companies = ["Code", "Company Name", "Email", "Address"].map(str::to_owned);
+        let empty: [String; 0] = [];
+        let sheets: [&[String]; 3] = [&people, &companies, &empty];
+
+        let marks = matching_marks(&sheets, &parse_terms("name, phone, email, address"));
+
+        assert_eq!(
+            marks,
+            [
+                vec![false, true, true, false],
+                vec![false, true, true, true],
+                Vec::<bool>::new(),
+            ]
+        );
     }
 
     #[test]
