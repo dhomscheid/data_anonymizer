@@ -2,7 +2,7 @@
 name = "data_anonymizer"
 version = "0.1.0"
 edition = "2024"
-repository = "https://github.com/SilentNorn/data_anonymizer"
+repository = "https://github.com/dhomscheid/data_anonymizer"
 
 [dependencies]
 calamine = "0.40.0"
