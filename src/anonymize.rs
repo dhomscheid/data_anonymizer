@@ -26,11 +26,15 @@ pub fn parse_terms(input: &str) -> Vec<String> {
     terms
 }
 
-pub fn matching_columns(columns: &[String], terms: &[String]) -> Vec<usize> {
+pub fn matching_columns(
+    columns: &[String],
+    terms: &[String],
+    excluded_columns: &[bool],
+) -> Vec<usize> {
     columns
         .iter()
         .enumerate()
-        .skip(1)
+        .filter(|(index, _)| !excluded_columns.get(*index).copied().unwrap_or(false))
         .filter_map(|(index, header)| {
             let header = header.to_lowercase();
             let matches = terms
@@ -41,12 +45,21 @@ pub fn matching_columns(columns: &[String], terms: &[String]) -> Vec<usize> {
         .collect()
 }
 
-pub fn matching_marks(columns_per_sheet: &[&[String]], terms: &[String]) -> Vec<Vec<bool>> {
+pub fn matching_marks(
+    columns_per_sheet: &[&[String]],
+    primary_keys_per_sheet: &[Vec<bool>],
+    terms: &[String],
+) -> Vec<Vec<bool>> {
     columns_per_sheet
         .iter()
-        .map(|columns| {
+        .enumerate()
+        .map(|(sheet_index, columns)| {
+            let excluded = primary_keys_per_sheet
+                .get(sheet_index)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
             let mut marks = vec![false; columns.len()];
-            for index in matching_columns(columns, terms) {
+            for index in matching_columns(columns, terms, excluded) {
                 if let Some(mark) = marks.get_mut(index) {
                     *mark = true;
                 }
@@ -56,11 +69,26 @@ pub fn matching_marks(columns_per_sheet: &[&[String]], terms: &[String]) -> Vec<
         .collect()
 }
 
-pub fn anonymize_table(table: &mut DataTable, marked_columns: &[usize]) -> AnonymizeOutcome {
+pub fn anonymize_table(
+    table: &mut DataTable,
+    marked_columns: &[usize],
+    primary_key_columns: &[usize],
+) -> AnonymizeOutcome {
+    let column_count = table.columns.len();
+    let mut is_primary_key = vec![false; column_count];
+    for &index in primary_key_columns {
+        if index < column_count {
+            is_primary_key[index] = true;
+        }
+    }
+    let primary_keys: Vec<usize> = (0..column_count)
+        .filter(|&index| is_primary_key[index])
+        .collect();
+
     let mut indices: Vec<usize> = marked_columns
         .iter()
         .copied()
-        .filter(|&index| index > 0 && index < table.columns.len())
+        .filter(|&index| index < column_count && !is_primary_key[index])
         .collect();
     indices.sort_unstable();
     indices.dedup();
@@ -76,10 +104,7 @@ pub fn anonymize_table(table: &mut DataTable, marked_columns: &[usize]) -> Anony
 
     let mut cells = 0;
     for row in &mut table.rows {
-        let prefix = row
-            .first()
-            .map(|cell| cell.trim().to_owned())
-            .unwrap_or_default();
+        let prefix = row_prefix(row, &primary_keys);
         for (index, header) in &targets {
             let Some(cell) = row.get_mut(*index) else {
                 continue;
@@ -100,6 +125,21 @@ pub fn anonymize_table(table: &mut DataTable, marked_columns: &[usize]) -> Anony
         columns: targets.len(),
         cells,
     }
+}
+
+fn row_prefix(row: &[String], primary_keys: &[usize]) -> String {
+    let mut prefix = String::new();
+    for &index in primary_keys {
+        let value = row.get(index).map(|cell| cell.trim()).unwrap_or("");
+        if value.is_empty() {
+            continue;
+        }
+        if !prefix.is_empty() {
+            prefix.push(REPLACEMENT_SEPARATOR);
+        }
+        prefix.push_str(value);
+    }
+    prefix
 }
 
 #[cfg(test)]
@@ -123,7 +163,7 @@ mod tests {
     }
 
     #[test]
-    fn matches_headers_case_insensitively_and_skips_column_one() {
+    fn matches_headers_case_insensitively_and_skips_primary_key_columns() {
         let columns = [
             "Name".to_owned(),
             "First Name".to_owned(),
@@ -133,14 +173,29 @@ mod tests {
         ];
         let terms = parse_terms("name, phone, e-mail, address");
 
-        assert_eq!(matching_columns(&columns, &terms), [1, 2, 4]);
+        assert_eq!(
+            matching_columns(&columns, &terms, &[true, false, false, false, false]),
+            [1, 2, 4]
+        );
+    }
+
+    #[test]
+    fn matching_can_include_column_one_when_it_is_not_primary_key() {
+        let columns = ["Name".to_owned(), "ID".to_owned(), "City".to_owned()];
+        let terms = parse_terms("name");
+
+        assert_eq!(
+            matching_columns(&columns, &terms, &[false, true, false]),
+            [0]
+        );
     }
 
     #[test]
     fn matching_returns_nothing_for_empty_terms_or_no_matches() {
         let columns = ["ID".to_owned(), "Department".to_owned()];
-        assert!(matching_columns(&columns, &[]).is_empty());
-        assert!(matching_columns(&columns, &parse_terms("phone")).is_empty());
+        let default_key = [true, false];
+        assert!(matching_columns(&columns, &[], &default_key).is_empty());
+        assert!(matching_columns(&columns, &parse_terms("phone"), &default_key).is_empty());
     }
 
     #[test]
@@ -149,8 +204,17 @@ mod tests {
         let companies = ["Code", "Company Name", "Email", "Address"].map(str::to_owned);
         let empty: [String; 0] = [];
         let sheets: [&[String]; 3] = [&people, &companies, &empty];
+        let primary_keys = vec![
+            vec![true, false, false, false],
+            vec![true, false, false, false],
+            Vec::new(),
+        ];
 
-        let marks = matching_marks(&sheets, &parse_terms("name, phone, email, address"));
+        let marks = matching_marks(
+            &sheets,
+            &primary_keys,
+            &parse_terms("name, phone, email, address"),
+        );
 
         assert_eq!(
             marks,
@@ -163,7 +227,7 @@ mod tests {
     }
 
     #[test]
-    fn anonymizes_marked_columns_with_column_one_and_header() {
+    fn anonymizes_marked_columns_with_primary_key_and_header() {
         let mut data = table(
             &["ID", "First Name", "Phone", "Notes"],
             &[
@@ -172,7 +236,7 @@ mod tests {
             ],
         );
 
-        let outcome = anonymize_table(&mut data, &[1, 2]);
+        let outcome = anonymize_table(&mut data, &[1, 2], &[0]);
 
         assert_eq!(
             outcome,
@@ -192,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn leaves_empty_cells_empty_and_uses_header_when_column_one_is_empty() {
+    fn leaves_empty_cells_empty_and_uses_header_when_primary_key_is_empty() {
         let mut data = table(
             &["ID", "Name", "Phone"],
             &[
@@ -202,7 +266,7 @@ mod tests {
             ],
         );
 
-        let outcome = anonymize_table(&mut data, &[1, 2]);
+        let outcome = anonymize_table(&mut data, &[1, 2], &[0]);
 
         assert_eq!(
             outcome,
@@ -222,10 +286,10 @@ mod tests {
     }
 
     #[test]
-    fn ignores_column_one_and_invalid_indices() {
+    fn ignores_primary_key_columns_and_invalid_indices() {
         let mut data = table(&["ID", "Name"], &[&["C001", "Alice"]]);
 
-        let outcome = anonymize_table(&mut data, &[0, 0, 1, 1, 99]);
+        let outcome = anonymize_table(&mut data, &[0, 0, 1, 1, 99], &[0]);
 
         assert_eq!(
             outcome,
@@ -241,9 +305,9 @@ mod tests {
     fn anonymization_is_idempotent() {
         let mut data = table(&["ID", "Phone"], &[&["C001", "555-0100"]]);
 
-        let first = anonymize_table(&mut data, &[1]);
+        let first = anonymize_table(&mut data, &[1], &[0]);
         let after_first = data.rows.clone();
-        let second = anonymize_table(&mut data, &[1]);
+        let second = anonymize_table(&mut data, &[1], &[0]);
 
         assert_eq!(first.cells, 1);
         assert_eq!(second.cells, 1);
@@ -255,11 +319,92 @@ mod tests {
     fn handles_unicode_headers_and_values() {
         let mut data = table(&["Kennung", "Straße"], &[&["München-7", "Hauptstraße 1"]]);
         let terms = parse_terms("straße");
-        let matches = matching_columns(&data.columns, &terms);
+        let matches = matching_columns(&data.columns, &terms, &[true, false]);
 
         assert_eq!(matches, [1]);
-        anonymize_table(&mut data, &matches);
+        anonymize_table(&mut data, &matches, &[0]);
 
         assert_eq!(data.rows, [["München-7", "München-7_Straße"]]);
+    }
+
+    #[test]
+    fn supports_composite_primary_keys_in_column_order() {
+        let mut data = table(
+            &["Sales Invoice No.", "Line No.", "Customer Name", "Notes"],
+            &[
+                &["INV-1001", "2", "Alice", "Keep"],
+                &["INV-1002", "1", "Bob", "Keep"],
+            ],
+        );
+
+        let outcome = anonymize_table(&mut data, &[2], &[1, 0]);
+
+        assert_eq!(
+            outcome,
+            AnonymizeOutcome {
+                columns: 1,
+                cells: 2
+            }
+        );
+        assert_eq!(
+            data.rows,
+            [
+                ["INV-1001", "2", "INV-1001_2_Customer Name", "Keep"],
+                ["INV-1002", "1", "INV-1002_1_Customer Name", "Keep"]
+            ]
+        );
+    }
+
+    #[test]
+    fn skips_empty_composite_key_parts_and_falls_back_to_header() {
+        let mut data = table(
+            &["Sales Invoice No.", "Line No.", "Name"],
+            &[
+                &["INV-1", "", "Alice"],
+                &["", "2", "Bob"],
+                &["", "", "Cara"],
+            ],
+        );
+
+        let outcome = anonymize_table(&mut data, &[2], &[0, 1]);
+
+        assert_eq!(outcome.cells, 3);
+        assert_eq!(
+            data.rows,
+            [
+                ["INV-1", "", "INV-1_Name"],
+                ["", "2", "2_Name"],
+                ["", "", "Name"]
+            ]
+        );
+    }
+
+    #[test]
+    fn column_one_can_be_anonymized_when_not_selected_as_primary_key() {
+        let mut data = table(&["Notes", "ID", "Name"], &[&["secret", "ID-1", "Alice"]]);
+
+        let outcome = anonymize_table(&mut data, &[0, 2], &[1]);
+
+        assert_eq!(outcome.columns, 2);
+        assert_eq!(data.rows, [["ID-1_Notes", "ID-1", "ID-1_Name"]]);
+    }
+
+    #[test]
+    fn skips_marked_columns_that_are_primary_key() {
+        let mut data = table(
+            &["Invoice No.", "Line No.", "Name"],
+            &[&["INV-1", "3", "Alice"]],
+        );
+
+        let outcome = anonymize_table(&mut data, &[0, 1, 2], &[0, 1]);
+
+        assert_eq!(
+            outcome,
+            AnonymizeOutcome {
+                columns: 1,
+                cells: 1
+            }
+        );
+        assert_eq!(data.rows, [["INV-1", "3", "INV-1_3_Name"]]);
     }
 }

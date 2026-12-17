@@ -16,6 +16,7 @@ const MIN_COLUMN_WIDTH: f32 = 84.0;
 const MAX_COLUMN_WIDTH: f32 = 360.0;
 const MAX_COLUMN_UNITS: usize = 60;
 const CHECKBOX_EXTRA_WIDTH: f32 = 26.0;
+const PK_BADGE_EXTRA_WIDTH: f32 = 28.0;
 
 enum LoadState {
     Idle,
@@ -38,7 +39,8 @@ struct AnonymizationPanel<'a> {
     terms_input: &'a mut String,
     header_row_draft: &'a mut Option<usize>,
     sheet: &'a Sheet,
-    marked_columns: &'a [bool],
+    marked_columns: &'a mut [bool],
+    primary_key_columns: &'a mut [bool],
     total_marked_columns: usize,
     marked_sheet_count: usize,
     sheet_anonymized: bool,
@@ -54,6 +56,7 @@ pub struct DataViewerApp {
     loaded: Option<LoadedFile>,
     selected_sheet: usize,
     marked_columns: Vec<Vec<bool>>,
+    primary_key_columns: Vec<Vec<bool>>,
     anonymized_sheets: Vec<bool>,
     terms_input: String,
     header_row_draft: Option<usize>,
@@ -75,6 +78,7 @@ impl DataViewerApp {
             loaded: None,
             selected_sheet: 0,
             marked_columns: Vec::new(),
+            primary_key_columns: Vec::new(),
             anonymized_sheets: Vec::new(),
             terms_input: settings::load_terms(),
             header_row_draft: None,
@@ -139,6 +143,11 @@ impl DataViewerApp {
                     .sheets
                     .iter()
                     .map(|sheet| vec![false; sheet.table.columns.len()])
+                    .collect();
+                self.primary_key_columns = file
+                    .sheets
+                    .iter()
+                    .map(|sheet| default_primary_key(sheet.table.columns.len()))
                     .collect();
                 self.anonymized_sheets = vec![false; file.sheets.len()];
                 self.loaded = Some(file);
@@ -401,18 +410,20 @@ impl DataViewerApp {
             })
         });
 
-        let (action, terms_changed, header_draft_changed) = {
+        let (action, terms_changed, header_draft_changed, pk_changed) = {
             let Some(file) = self.loaded.as_ref() else {
                 return;
             };
             let Some(sheet) = file.sheets.get(self.selected_sheet) else {
                 return;
             };
-            let marked = self
-                .marked_columns
-                .get(self.selected_sheet)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
+            let Some(marked) = self.marked_columns.get_mut(self.selected_sheet) else {
+                return;
+            };
+            let Some(primary_key_columns) = self.primary_key_columns.get_mut(self.selected_sheet)
+            else {
+                return;
+            };
             show_anonymization_controls(
                 ui,
                 AnonymizationPanel {
@@ -420,6 +431,7 @@ impl DataViewerApp {
                     header_row_draft: &mut self.header_row_draft,
                     sheet,
                     marked_columns: marked,
+                    primary_key_columns,
                     total_marked_columns,
                     marked_sheet_count,
                     sheet_anonymized,
@@ -435,6 +447,10 @@ impl DataViewerApp {
 
         if terms_changed || header_draft_changed {
             self.notice = None;
+        }
+
+        if pk_changed {
+            self.handle_primary_key_changed(self.selected_sheet);
         }
 
         if let Some(action) = action {
@@ -469,6 +485,13 @@ impl DataViewerApp {
                 });
                 false
             } else {
+                let Some(primary_key_columns) = self
+                    .primary_key_columns
+                    .get(self.selected_sheet)
+                    .map(Vec::as_slice)
+                else {
+                    return;
+                };
                 let Some(marked) = self.marked_columns.get_mut(self.selected_sheet) else {
                     return;
                 };
@@ -476,6 +499,7 @@ impl DataViewerApp {
                     ui,
                     &sheet.table,
                     marked,
+                    primary_key_columns,
                     self.table_id,
                     sheet.first_data_row_number(),
                 )
@@ -521,7 +545,7 @@ impl DataViewerApp {
                 .iter()
                 .map(|sheet| sheet.table.columns.as_slice())
                 .collect();
-            anonymize::matching_marks(&columns_per_sheet, &terms)
+            anonymize::matching_marks(&columns_per_sheet, &self.primary_key_columns, &terms)
         };
 
         if marks_per_sheet.len() == self.marked_columns.len() {
@@ -571,6 +595,18 @@ impl DataViewerApp {
             return;
         }
 
+        let primary_keys_per_sheet: Vec<Vec<usize>> = self
+            .primary_key_columns
+            .iter()
+            .map(|flags| {
+                flags
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, &flag)| flag.then_some(index))
+                    .collect()
+            })
+            .collect();
+
         let Some(file) = self.loaded.as_mut() else {
             return;
         };
@@ -585,7 +621,11 @@ impl DataViewerApp {
             let Some(sheet) = file.sheets.get_mut(sheet_index) else {
                 continue;
             };
-            let outcome = anonymize::anonymize_table(&mut sheet.table, marked);
+            let primary_keys = primary_keys_per_sheet
+                .get(sheet_index)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let outcome = anonymize::anonymize_table(&mut sheet.table, marked, primary_keys);
             total_columns += outcome.columns;
             total_cells += outcome.cells;
             if outcome.cells > 0 {
@@ -631,14 +671,51 @@ impl DataViewerApp {
         if let Some(marks) = self.marked_columns.get_mut(sheet_index) {
             *marks = vec![false; column_count];
         }
+        if let Some(primary_keys) = self.primary_key_columns.get_mut(sheet_index) {
+            *primary_keys = default_primary_key(column_count);
+        }
         if let Some(flag) = self.anonymized_sheets.get_mut(sheet_index) {
             *flag = false;
         }
         self.header_row_draft = None;
         self.table_id = self.table_id.wrapping_add(1);
         self.notice = Some(format!(
-            "Header row set to row {header_row_number}. This sheet was rebuilt from the original data and its marks were cleared."
+            "Header row set to row {header_row_number}. This sheet was rebuilt from the original data; its marks were cleared and its primary key was reset to Column 1."
         ));
+    }
+
+    fn handle_primary_key_changed(&mut self, sheet_index: usize) {
+        self.error = None;
+        let was_anonymized = self
+            .anonymized_sheets
+            .get(sheet_index)
+            .copied()
+            .unwrap_or(false);
+        if !was_anonymized {
+            self.notice = Some("Primary key updated.".to_owned());
+            return;
+        }
+
+        let Some(sheet) = self
+            .loaded
+            .as_mut()
+            .and_then(|file| file.sheets.get_mut(sheet_index))
+        else {
+            return;
+        };
+        sheet.rebuild_table();
+        let column_count = sheet.table.columns.len();
+        if let Some(marks) = self.marked_columns.get_mut(sheet_index) {
+            *marks = vec![false; column_count];
+        }
+        if let Some(flag) = self.anonymized_sheets.get_mut(sheet_index) {
+            *flag = false;
+        }
+        self.table_id = self.table_id.wrapping_add(1);
+        self.notice = Some(
+            "Primary key changed. This sheet was restored from the original data and its marks were cleared."
+                .to_owned(),
+        );
     }
 
     fn reset_loaded_data(&mut self) {
@@ -786,12 +863,13 @@ fn primary_button(text: &str) -> egui::Button<'static> {
 fn show_anonymization_controls(
     ui: &mut egui::Ui,
     panel: AnonymizationPanel<'_>,
-) -> (Option<AnonymizeAction>, bool, bool) {
+) -> (Option<AnonymizeAction>, bool, bool, bool) {
     let AnonymizationPanel {
         terms_input,
         header_row_draft,
         sheet,
         marked_columns,
+        primary_key_columns,
         total_marked_columns,
         marked_sheet_count,
         sheet_anonymized,
@@ -805,6 +883,7 @@ fn show_anonymization_controls(
     let mut action = None;
     let mut terms_changed = false;
     let mut header_draft_changed = false;
+    let mut pk_changed = false;
 
     let current_marked_count = marked_columns.iter().filter(|&&mark| mark).count();
     let has_raw_rows = !sheet.raw_rows.is_empty();
@@ -896,6 +975,81 @@ fn show_anonymization_controls(
             ui.add_space(6.0);
         }
 
+        if sheet.table.columns.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Primary key").strong());
+                ui.label(egui::RichText::new("No columns available").weak());
+            });
+        } else {
+            let selected_names: Vec<&str> = sheet
+                .table
+                .columns
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| primary_key_columns.get(*index).copied().unwrap_or(false))
+                .map(|(_, name)| name.as_str())
+                .collect();
+            let selected_count = selected_names.len();
+            let summary = if selected_names.is_empty() {
+                "None".to_owned()
+            } else {
+                selected_names.join(", ")
+            };
+
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("Primary key").strong());
+                egui::ComboBox::from_id_salt("primary_key_selector")
+                    .selected_text(summary)
+                    .width(360.0)
+                    .height(240.0)
+                    .truncate()
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show_ui(ui, |ui| {
+                        for (index, column_name) in sheet.table.columns.iter().enumerate() {
+                            let is_primary_key =
+                                primary_key_columns.get(index).copied().unwrap_or(false);
+                            let can_uncheck = !(is_primary_key && selected_count <= 1);
+                            let mut checked = is_primary_key;
+                            let response = ui.add_enabled(
+                                can_uncheck,
+                                egui::Checkbox::new(&mut checked, column_name.as_str()),
+                            );
+                            let response = if can_uncheck {
+                                response
+                            } else {
+                                response.on_disabled_hover_text(
+                                    "At least one primary key column is required. Select another column first.",
+                                )
+                            };
+                            if response.changed() {
+                                if let Some(flag) = primary_key_columns.get_mut(index) {
+                                    *flag = checked;
+                                }
+                                if checked
+                                    && let Some(mark) = marked_columns.get_mut(index)
+                                {
+                                    *mark = false;
+                                }
+                                pk_changed = true;
+                            }
+                        }
+                    });
+                ui.label(
+                    egui::RichText::new(format!("{selected_count} selected"))
+                        .small()
+                        .weak(),
+                );
+            });
+            ui.label(
+                egui::RichText::new(
+                    "Primary key columns are never anonymized. Composite key values are joined with “_” in column order and used as the anonymization prefix.",
+                )
+                .small()
+                .weak(),
+            );
+        }
+        ui.add_space(6.0);
+
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Search terms").strong());
             let response = ui.add(
@@ -907,7 +1061,7 @@ fn show_anonymization_controls(
         });
         ui.label(
             egui::RichText::new(
-                "Comma-separated terms. Matching is case-insensitive against column headers across all sheets; Column 1 is never anonymized.",
+                "Comma-separated terms. Matching is case-insensitive against column headers across all sheets; primary key columns are never anonymized.",
             )
             .small()
             .weak(),
@@ -955,7 +1109,7 @@ fn show_anonymization_controls(
             let reset_button = ui.add_enabled(can_reset, egui::Button::new("Reset"));
             let reset_button = if can_reset {
                 reset_button.on_hover_text(
-                    "Restore the originally loaded data and clear all marks. Selected header rows are kept.",
+                    "Restore the originally loaded data and clear all marks. Selected header rows and primary keys are kept.",
                 )
             } else {
                 reset_button.on_disabled_hover_text("Nothing to reset.")
@@ -1016,7 +1170,7 @@ fn show_anonymization_controls(
         }
     });
 
-    (action, terms_changed, header_draft_changed)
+    (action, terms_changed, header_draft_changed, pk_changed)
 }
 
 fn show_preamble_rows(ui: &mut egui::Ui, sheet: &Sheet, table_id: u64) {
@@ -1077,6 +1231,7 @@ fn show_data_table(
     ui: &mut egui::Ui,
     table: &DataTable,
     marked_columns: &mut [bool],
+    primary_key_columns: &[bool],
     table_id: u64,
     first_data_row_number: usize,
 ) -> bool {
@@ -1086,7 +1241,18 @@ fn show_data_table(
         .columns
         .iter()
         .enumerate()
-        .map(|(column_index, header)| estimate_column_width(header, &table.rows, column_index))
+        .map(|(column_index, header)| {
+            let width = estimate_column_width(header, &table.rows, column_index);
+            if primary_key_columns
+                .get(column_index)
+                .copied()
+                .unwrap_or(false)
+            {
+                (width + PK_BADGE_EXTRA_WIDTH).min(MAX_COLUMN_WIDTH + PK_BADGE_EXTRA_WIDTH)
+            } else {
+                width
+            }
+        })
         .collect();
     let mut marks_changed = false;
 
@@ -1118,17 +1284,31 @@ fn show_data_table(
                     });
                     for (column_index, column_name) in table.columns.iter().enumerate() {
                         header.col(|ui| {
-                            if column_index == 0 {
+                            let is_primary_key = primary_key_columns
+                                .get(column_index)
+                                .copied()
+                                .unwrap_or(false);
+
+                            if is_primary_key {
                                 let mut locked = false;
                                 ui.add_enabled(false, egui::Checkbox::without_text(&mut locked))
                                     .on_disabled_hover_text(
-                                        "Column 1 is used as the anonymization prefix and cannot be anonymized.",
+                                        "Primary key columns are used as the anonymization prefix and cannot be anonymized.",
                                     );
+                                ui.label(
+                                    egui::RichText::new("PK")
+                                        .small()
+                                        .strong()
+                                        .color(ACCENT),
+                                )
+                                .on_hover_text("Primary key column");
                                 let response = ui.add(
                                     egui::Label::new(egui::RichText::new(column_name).strong())
                                         .truncate(),
                                 );
-                                response.on_hover_text(column_name.as_str());
+                                response.on_hover_text(format!(
+                                    "{column_name}\nPrimary key column (not anonymized)"
+                                ));
                                 return;
                             }
 
@@ -1189,6 +1369,14 @@ fn show_data_table(
         });
 
     marks_changed
+}
+
+fn default_primary_key(column_count: usize) -> Vec<bool> {
+    let mut primary_keys = vec![false; column_count];
+    if let Some(first) = primary_keys.first_mut() {
+        *first = true;
+    }
+    primary_keys
 }
 
 fn row_count_label(count: usize) -> String {
