@@ -105,11 +105,6 @@ cd ~/path/to/where/you/want/it
 distrobox enter rust-dev -- cargo new my_project
 ```
 
-### Create a release version
-```bash
-distrobox enter rust-dev -- cargo build --release
-```
-
 > ⚠️ `cargo new my_project` creates a **new subfolder** called `my_project/`.
 > The `Cargo.toml` lives **inside** that subfolder.
 
@@ -126,6 +121,11 @@ From the project folder:
 distrobox enter rust-dev -- cargo run
 distrobox enter rust-dev -- cargo build
 distrobox enter rust-dev -- cargo test
+```
+
+Create a release version
+```bash
+distrobox enter rust-dev -- cargo build --release
 ```
 
 Or enter the container and work interactively:
