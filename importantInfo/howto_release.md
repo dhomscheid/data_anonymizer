@@ -1,3 +1,20 @@
+## Version scheme
+
+Versions are `1.YYMMDD.N`:
+
+- `1` — major (stays at 1 unless a breaking redesign)
+- `YYMMDD` — release date (e.g. `261229` = 2026-12-29)
+- `N` — hotfix counter for that day, starting at 1
+
+Examples:
+- `1.261229.1` — first release on 2026-12-29
+- `1.261229.2` — hotfix same day
+- `1.261230.1` — first release on 2026-12-30
+
+Release commands:
+- New day: `cargo release 1.$(date +%y%m%d).1`
+- Same-day hotfix: `cargo release patch`
+
 # How to release a new version
 
 Releases are triggered by pushing a git tag. `.github/workflows/release.yml`
