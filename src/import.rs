@@ -118,12 +118,12 @@ pub fn load_file(path: &Path) -> Result<LoadedFile, String> {
         Some("xlsx") => FileFormat::Xlsx,
         Some(other) => {
             return Err(format!(
-                "Unsupported file type \".{other}\". Please choose an .xlsx, .csv, or .docx file."
+                "Unsupported file type \".{other}\". Please choose an .xlsx, .csv, .docx, or .pdf file."
             ));
         }
         None => {
             return Err(
-                "The selected file has no extension. Please choose an .xlsx, .csv, or .docx file."
+                "The selected file has no extension. Please choose an .xlsx, .csv, .docx, or .pdf file."
                     .to_owned(),
             );
         }

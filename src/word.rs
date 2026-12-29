@@ -35,19 +35,19 @@ struct PackageEntry {
 pub struct WordDocument {
     pub path: PathBuf,
     pub file_name: String,
-    pub parts: Vec<WordPart>,
+    pub parts: Vec<DocumentPart>,
     entries: Vec<PackageEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WordPart {
+pub struct DocumentPart {
     pub entry_name: String,
     pub label: String,
-    pub blocks: Vec<WordBlock>,
+    pub blocks: Vec<DocumentBlock>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WordBlock {
+pub struct DocumentBlock {
     pub location: String,
     pub text: String,
 }
@@ -105,7 +105,7 @@ fn parse_docx_bytes(path: &Path, bytes: Vec<u8>) -> Result<WordDocument, String>
         if blocks.is_empty() {
             continue;
         }
-        parts.push(WordPart {
+        parts.push(DocumentPart {
             entry_name: entry.name.clone(),
             label,
             blocks,
@@ -505,7 +505,11 @@ fn layout_children(
     }
 }
 
-fn extract_blocks(xml: &str, part_label: &str, entry_name: &str) -> Result<Vec<WordBlock>, String> {
+fn extract_blocks(
+    xml: &str,
+    part_label: &str,
+    entry_name: &str,
+) -> Result<Vec<DocumentBlock>, String> {
     let document = parse_xml(xml)?;
     let prefix = word_prefix(&document.root);
     let paragraph_tag = format!("{prefix}:p");
@@ -531,12 +535,12 @@ fn collect_blocks(
     entry_name: &str,
     label: &str,
     paragraph_counter: &mut usize,
-    blocks: &mut Vec<WordBlock>,
+    blocks: &mut Vec<DocumentBlock>,
 ) {
     if element.name == paragraph_tag {
         *paragraph_counter += 1;
         let text = layout_paragraph(element, prefix).text;
-        blocks.push(WordBlock {
+        blocks.push(DocumentBlock {
             location: format!("{label} · paragraph {}", *paragraph_counter),
             text,
         });
@@ -721,14 +725,14 @@ impl Suggestion {
     }
 }
 
-pub fn scan_document(
-    document: &WordDocument,
+pub fn scan_parts(
+    parts: &[DocumentPart],
     terms: &[WordTerm],
     manual_suggestions: &[Suggestion],
 ) -> Vec<Suggestion> {
     let mut results: Vec<Suggestion> = manual_suggestions.to_vec();
 
-    for (part_index, part) in document.parts.iter().enumerate() {
+    for (part_index, part) in parts.iter().enumerate() {
         for (block_index, block) in part.blocks.iter().enumerate() {
             if block.text.is_empty() {
                 continue;
@@ -1359,10 +1363,10 @@ mod tests {
         let document = WordDocument {
             path: PathBuf::from("memory.docx"),
             file_name: "memory.docx".to_owned(),
-            parts: vec![WordPart {
+            parts: vec![DocumentPart {
                 entry_name: "word/document.xml".to_owned(),
                 label: "Document".to_owned(),
-                blocks: vec![WordBlock {
+                blocks: vec![DocumentBlock {
                     location: "Document · paragraph 1".to_owned(),
                     text: "John Doe met Jane and [PHONE].".to_owned(),
                 }],
@@ -1381,7 +1385,7 @@ mod tests {
             manual: true,
         };
 
-        let suggestions = scan_document(&document, &terms, std::slice::from_ref(&manual));
+        let suggestions = scan_parts(&document.parts, &terms, std::slice::from_ref(&manual));
 
         let originals: Vec<&str> = suggestions
             .iter()
@@ -1406,26 +1410,26 @@ mod tests {
             path: PathBuf::from("memory.docx"),
             file_name: "memory.docx".to_owned(),
             parts: vec![
-                WordPart {
+                DocumentPart {
                     entry_name: "word/document.xml".to_owned(),
                     label: "Document".to_owned(),
-                    blocks: vec![WordBlock {
+                    blocks: vec![DocumentBlock {
                         location: "Document · paragraph 1".to_owned(),
                         text: "Body".to_owned(),
                     }],
                 },
-                WordPart {
+                DocumentPart {
                     entry_name: "word/header1.xml".to_owned(),
                     label: "Header 1".to_owned(),
-                    blocks: vec![WordBlock {
+                    blocks: vec![DocumentBlock {
                         location: "Header 1 · paragraph 1".to_owned(),
                         text: "Header".to_owned(),
                     }],
                 },
-                WordPart {
+                DocumentPart {
                     entry_name: "word/comments.xml".to_owned(),
                     label: "Comments".to_owned(),
-                    blocks: vec![WordBlock {
+                    blocks: vec![DocumentBlock {
                         location: "Comment by Alice · paragraph 1".to_owned(),
                         text: "Comment".to_owned(),
                     }],
@@ -1434,7 +1438,7 @@ mod tests {
             entries: Vec::new(),
         };
 
-        let suggestions = scan_document(&document, &parse_word_terms("header\ncomment"), &[]);
+        let suggestions = scan_parts(&document.parts, &parse_word_terms("header\ncomment"), &[]);
 
         assert_eq!(suggestions.len(), 2);
         assert_eq!(suggestions[0].part_index, 1);
@@ -1625,7 +1629,7 @@ mod tests {
 
         let document = load_docx(&input).unwrap();
         let terms = parse_word_terms("[PHONE]\nJohn Doe => [PERSON]\n[NAME]\nHello");
-        let mut suggestions = scan_document(&document, &terms, &[]);
+        let mut suggestions = scan_parts(&document.parts, &terms, &[]);
         for item in &mut suggestions {
             if item.original == "Hello" {
                 item.accepted = false;

@@ -1,12 +1,13 @@
 # Data Anonymizer
 
-A small Rust desktop application that imports Excel workbooks (`.xlsx`), CSV files (`.csv`), and Word documents (`.docx`), displays their data, and anonymizes selected spreadsheet columns or Word document content.
+A small Rust desktop application that imports Excel workbooks (`.xlsx`), CSV files (`.csv`), Word documents (`.docx`), and PDF files (`.pdf`), displays their data, and anonymizes selected spreadsheet columns or document content.
 
 ## Features
 
 - Open files with the **Open file…** button, by drag and drop, or by passing a path on the command line.
-- Excel workbooks and CSV files are shown as scrollable tables; Word documents (`.docx`) are shown as a structured document preview with a suggestions panel.
+- Excel workbooks and CSV files are shown as scrollable tables; Word documents (`.docx`) and PDF files (`.pdf`) are shown as a structured document preview with a suggestions panel.
 - Legacy Word documents (`.doc`) are rejected with a message asking you to save the file as `.docx` first.
+- Scanned or image-only PDFs are rejected with a clear message; **OCR is not supported currently** and is planned for a later patch.
 - Excel workbooks: every sheet is loaded and can be selected from a sheet picker.
 - CSV files: comma, semicolon, and tab delimiters are detected automatically. UTF-8 is preferred, with a Windows-1252 fallback for legacy files.
 - Each sheet derives its table from a selectable header row (default: the first non-blank row). Rows above the header stay visible above the table and are included in exports, but are never anonymized. Blank header cells become `Column N`, short rows are padded, and extra cells add new columns.
@@ -57,10 +58,10 @@ Additional controls:
 
 ## Word documents (.docx)
 
-Word documents use their own search-term list and replacement setting, separate from the spreadsheet terms. The document body, tables, headers, footers, footnotes, endnotes, and comments are all scanned and editable.
+Word documents use their own search-term list and replacement setting, separate from the spreadsheet terms. The same document search-term list and replacement value are shared with PDF files. The document body, tables, headers, footers, footnotes, endnotes, and comments are all scanned and editable.
 
 1. Open a `.docx` file. The preview lists each document part in reading order, with tables and comments shown in place.
-2. Edit the **Word search terms** list (one term per line):
+2. Edit the **Document search terms** list (one term per line):
    - Plain words and phrases match whole words case-insensitively, for example `John Doe`.
    - Tags match literally anywhere they occur, case-insensitively; supported tag shapes are `[NAME]`, `{{name}}`, and `<name>`.
    - Lines starting with `#` are ignored. Duplicate terms are ignored.
@@ -76,7 +77,32 @@ Word documents use their own search-term list and replacement setting, separate 
    - Replacements that cross Word's internal text runs are applied correctly, and accepted/rejected suggestions can be mixed in the same paragraph.
    - The default file name is `<original name>_anonymized.docx`.
 
-Word settings are stored alongside the spreadsheet terms as `word_terms.txt` and `word_replacement.txt` in the same configuration folder (`~/.config/data_anonymizer/` on Linux, `%APPDATA%\data_anonymizer\` on Windows, `~/Library/Application Support/data_anonymizer/` on macOS).
+Word settings are stored alongside the spreadsheet terms as `word_terms.txt` and `word_replacement.txt` in the same configuration folder (`~/.config/data_anonymizer/` on Linux, `%APPDATA%\data_anonymizer\` on Windows, `~/Library/Application Support/data_anonymizer/` on macOS). The same files are used for PDF files.
+
+## PDF documents (.pdf)
+
+PDF files use the same document workflow, **Document search terms**, replacement value, suggestions panel, manual marking, and inline preview as Word documents. The search terms and replacement value are shared with Word documents.
+
+The following PDF content is scanned and editable:
+
+- Text on every page, including text in tables, headers, and footers as extracted from the page content.
+- Comments and annotations (`/Contents` text, for example sticky notes and markup annotations).
+- Document metadata: PDF Info dictionary entries (author, title, subject, keywords, creator, producer, and dates) and XMP metadata text fields.
+- AcroForm text and choice field values, including their default values. When a field value is changed, its old appearance stream is removed and `NeedAppearances` is set so the viewer rebuilds it.
+
+Steps:
+
+1. Open a `.pdf` file. The preview lists each page as `Page N` blocks, followed by **Comments & annotations**, **Document metadata**, and **Form fields** parts when present.
+2. Edit the shared **Document search terms** list and **Replacement value** as for Word documents, click **Scan document**, accept or reject suggestions, and optionally select text in the preview and click **Mark selected text**.
+3. Click **Export anonymized .pdf…** to write a copy with all accepted suggestions applied. The original file is never overwritten; the default file name is `<original name>_anonymized.pdf`.
+
+Export behavior and limitations:
+
+- Matched original text is removed from the page content streams, so it cannot be copied or extracted from the exported PDF. Accepted replacements are drawn at the original position using the standard Helvetica font (WinAnsi characters) and are fitted horizontally into the original span when needed.
+- Page layout, images, vector graphics, and unaffected text remain intact. Because PDF is fixed-layout, text is not reflowed: replacement text can have a different font or width from the original, and spacing around a replacement can differ.
+- Changes to annotations, metadata, and form fields are written directly into the exported PDF. For modified form fields and FreeText annotations, old appearance streams are removed so the original content is not retained.
+- **Scanned/image-only PDFs are not supported yet: OCR is not supported currently and is planned for a later patch.** PDFs containing invisible text (for example an OCR text layer) are rejected as well.
+- Encrypted/password-protected PDFs, PDFs with XFA forms, PDFs with text inside embedded Form XObjects, and PDFs whose fonts cannot be decoded reliably are rejected with an explanatory error rather than risk leaving sensitive text unanonymized.
 
 ## Run
 
@@ -92,6 +118,7 @@ Open a file directly on startup:
 distrobox enter rust-dev -- cargo run -- /path/to/file.xlsx
 distrobox enter rust-dev -- cargo run -- /path/to/file.csv
 distrobox enter rust-dev -- cargo run -- /path/to/document.docx
+distrobox enter rust-dev -- cargo run -- /path/to/document.pdf
 ```
 
 ## Test

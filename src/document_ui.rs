@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 
+use crate::pdf::{self, PdfDocument};
 use crate::settings;
-use crate::word::{self, HighlightKind, Suggestion, WordDocument};
+use crate::word::{self, DocumentPart, HighlightKind, Suggestion, WordDocument};
 
 const ACCENT: egui::Color32 = egui::Color32::from_rgb(47, 109, 224);
 const ACCEPTED_HIGHLIGHT: egui::Color32 =
@@ -20,8 +21,105 @@ struct TextSelection {
     end: usize,
 }
 
-pub struct WordSession {
-    document: WordDocument,
+pub enum SessionDocument {
+    Word(WordDocument),
+    Pdf(PdfDocument),
+}
+
+impl SessionDocument {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Word(document) => &document.path,
+            Self::Pdf(document) => &document.path,
+        }
+    }
+
+    fn file_name(&self) -> &str {
+        match self {
+            Self::Word(document) => &document.file_name,
+            Self::Pdf(document) => &document.file_name,
+        }
+    }
+
+    fn parts(&self) -> &[DocumentPart] {
+        match self {
+            Self::Word(document) => &document.parts,
+            Self::Pdf(document) => &document.parts,
+        }
+    }
+
+    fn export_extension(&self) -> &'static str {
+        match self {
+            Self::Word(_) => "docx",
+            Self::Pdf(_) => "pdf",
+        }
+    }
+
+    fn export_filter_name(&self) -> &'static str {
+        match self {
+            Self::Word(_) => "Word document (.docx)",
+            Self::Pdf(_) => "PDF document (.pdf)",
+        }
+    }
+
+    fn export_dialog_title(&self) -> &'static str {
+        match self {
+            Self::Word(_) => "Save anonymized Word document",
+            Self::Pdf(_) => "Save anonymized PDF document",
+        }
+    }
+
+    fn export_button_label(&self) -> &'static str {
+        match self {
+            Self::Word(_) => "Export anonymized .docx…",
+            Self::Pdf(_) => "Export anonymized .pdf…",
+        }
+    }
+
+    fn export_hover_text(&self) -> &'static str {
+        match self {
+            Self::Word(_) => {
+                "Write a copy of the original .docx with all accepted suggestions applied."
+            }
+            Self::Pdf(_) => {
+                "Write a copy of the original .pdf with all accepted suggestions applied."
+            }
+        }
+    }
+
+    fn block_noun(&self, count: usize) -> &'static str {
+        match self {
+            Self::Word(_) if count == 1 => "paragraph",
+            Self::Word(_) => "paragraphs",
+            Self::Pdf(_) if count == 1 => "block",
+            Self::Pdf(_) => "blocks",
+        }
+    }
+
+    fn default_export_file_name(&self) -> String {
+        match self {
+            Self::Word(document) => word::default_export_file_name(document),
+            Self::Pdf(document) => pdf::default_export_file_name(document),
+        }
+    }
+
+    fn export(
+        &self,
+        suggestions: &[Suggestion],
+        replacement: &str,
+        output_path: &Path,
+    ) -> Result<(), String> {
+        match self {
+            Self::Word(document) => {
+                word::export_docx(document, suggestions, replacement, output_path)
+            }
+            Self::Pdf(document) => pdf::export_pdf(document, suggestions, replacement, output_path),
+        }
+    }
+}
+
+pub struct DocumentSession {
+    document: SessionDocument,
     suggestions: Vec<Suggestion>,
     terms_input: String,
     replacement_input: String,
@@ -31,10 +129,30 @@ pub struct WordSession {
     last_dir: Option<PathBuf>,
 }
 
-impl WordSession {
-    pub fn new(document: WordDocument, terms_input: String, replacement_input: String) -> Self {
+impl DocumentSession {
+    pub fn new_word(
+        document: WordDocument,
+        terms_input: String,
+        replacement_input: String,
+    ) -> Self {
+        Self::new(
+            SessionDocument::Word(document),
+            terms_input,
+            replacement_input,
+        )
+    }
+
+    pub fn new_pdf(document: PdfDocument, terms_input: String, replacement_input: String) -> Self {
+        Self::new(
+            SessionDocument::Pdf(document),
+            terms_input,
+            replacement_input,
+        )
+    }
+
+    fn new(document: SessionDocument, terms_input: String, replacement_input: String) -> Self {
         let last_dir = document
-            .path
+            .path()
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .map(Path::to_path_buf);
@@ -67,12 +185,13 @@ impl WordSession {
         let suggestion_count = self.suggestions.len();
         let paragraph_count: usize = self
             .document
-            .parts
+            .parts()
             .iter()
             .map(|part| part.blocks.len())
             .sum();
-        let file_name = self.document.file_name.clone();
-        let file_path = self.document.path.display().to_string();
+        let block_noun = self.document.block_noun(paragraph_count);
+        let file_name = self.document.file_name().to_owned();
+        let file_path = self.document.path().display().to_string();
         let has_selection = self.selected.is_some();
 
         let mut scan_clicked = false;
@@ -89,15 +208,7 @@ impl WordSession {
             );
             file_label.on_hover_text(file_path);
             ui.separator();
-            ui.label(format!(
-                "{} {}",
-                paragraph_count,
-                if paragraph_count == 1 {
-                    "paragraph"
-                } else {
-                    "paragraphs"
-                }
-            ));
+            ui.label(format!("{paragraph_count} {block_noun}"));
             ui.separator();
             if suggestion_count == 0 {
                 ui.label(egui::RichText::new("No suggestions yet").weak());
@@ -126,8 +237,11 @@ impl WordSession {
             let notice = self.notice.as_deref();
             let error = self.error.as_deref();
 
+            let export_button_label = self.document.export_button_label();
+            let export_hover_text = self.document.export_hover_text();
+
             frame.show(ui, |ui| {
-                ui.label(egui::RichText::new("Word search terms (tags and words)").strong());
+                ui.label(egui::RichText::new("Document search terms (tags and words)").strong());
                 egui::ScrollArea::vertical()
                     .id_salt("word_terms_scroll")
                     .max_height(110.0)
@@ -188,11 +302,9 @@ impl WordSession {
 
                     let export_enabled = accepted_count > 0;
                     let export_button =
-                        ui.add_enabled(export_enabled, primary_button("Export anonymized .docx…"));
+                        ui.add_enabled(export_enabled, primary_button(export_button_label));
                     let export_button = if export_enabled {
-                        export_button.on_hover_text(
-                            "Write a copy of the original .docx with all accepted suggestions applied.",
-                        )
+                        export_button.on_hover_text(export_hover_text)
                     } else {
                         export_button.on_disabled_hover_text("No accepted suggestions to apply.")
                     };
@@ -316,7 +428,7 @@ impl WordSession {
             .show(ui, |ui| {
                 for suggestion in suggestions.iter_mut() {
                     let location = document
-                        .parts
+                        .parts()
                         .get(suggestion.part_index)
                         .and_then(|part| part.blocks.get(suggestion.block_index))
                         .map_or("Unknown location", |block| block.location.as_str());
@@ -402,7 +514,7 @@ impl WordSession {
             .id_salt("word_document_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for (part_index, part) in document.parts.iter().enumerate() {
+                for (part_index, part) in document.parts().iter().enumerate() {
                     if part.blocks.is_empty() {
                         continue;
                     }
@@ -410,9 +522,13 @@ impl WordSession {
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new(&part.label).strong().size(15.0));
                         ui.label(
-                            egui::RichText::new(format!("{} paragraphs", part.blocks.len()))
-                                .small()
-                                .weak(),
+                            egui::RichText::new(format!(
+                                "{} {}",
+                                part.blocks.len(),
+                                document.block_noun(part.blocks.len())
+                            ))
+                            .small()
+                            .weak(),
                         );
                     });
                     ui.separator();
@@ -432,7 +548,7 @@ impl WordSession {
                         );
                         let byte_offsets = preview.byte_offsets();
                         let highlights = preview.highlights.clone();
-                        let mut display: &str = &preview.text;
+                        let mut display = preview.text.clone();
                         let widget_id =
                             ui.make_persistent_id(("word_block", part_index, block_index));
 
@@ -523,7 +639,7 @@ impl WordSession {
         let terms = word::parse_word_terms(&self.terms_input);
         if terms.is_empty() {
             self.notice = None;
-            self.error = Some("Enter at least one Word search term.".to_owned());
+            self.error = Some("Enter at least one search term.".to_owned());
             return;
         }
 
@@ -541,7 +657,7 @@ impl WordSession {
             .filter(|suggestion| suggestion.manual)
             .cloned()
             .collect();
-        let all = word::scan_document(&self.document, &terms, &manual);
+        let all = word::scan_parts(self.document.parts(), &terms, &manual);
         let automatic_count = all.iter().filter(|suggestion| !suggestion.manual).count();
         self.suggestions = all;
 
@@ -571,7 +687,7 @@ impl WordSession {
 
         let Some(block) = self
             .document
-            .parts
+            .parts()
             .get(selection.part_index)
             .and_then(|part| part.blocks.get(selection.block_index))
         else {
@@ -627,13 +743,14 @@ impl WordSession {
             return;
         }
 
+        let extension = self.document.export_extension();
         let mut dialog = rfd::FileDialog::new()
-            .set_title("Save anonymized Word document")
-            .add_filter("Word document (.docx)", &["docx"])
-            .set_file_name(word::default_export_file_name(&self.document));
+            .set_title(self.document.export_dialog_title())
+            .add_filter(self.document.export_filter_name(), &[extension])
+            .set_file_name(self.document.default_export_file_name());
         let directory = self.last_dir.clone().or_else(|| {
             self.document
-                .path
+                .path()
                 .parent()
                 .filter(|parent| !parent.as_os_str().is_empty())
                 .map(Path::to_path_buf)
@@ -645,7 +762,7 @@ impl WordSession {
             return;
         };
 
-        let path = match resolve_docx_output_path(&chosen) {
+        let path = match resolve_output_path(&chosen, extension) {
             Ok(path) => path,
             Err(error) => {
                 self.error = Some(error);
@@ -654,12 +771,10 @@ impl WordSession {
             }
         };
 
-        match word::export_docx(
-            &self.document,
-            &self.suggestions,
-            &self.replacement_input,
-            &path,
-        ) {
+        match self
+            .document
+            .export(&self.suggestions, &self.replacement_input, &path)
+        {
             Ok(()) => {
                 let _ = settings::save_word_replacement(&self.replacement_input);
                 self.last_dir = path
@@ -676,20 +791,20 @@ impl WordSession {
     }
 }
 
-fn resolve_docx_output_path(path: &Path) -> Result<PathBuf, String> {
+fn resolve_output_path(path: &Path, expected_extension: &str) -> Result<PathBuf, String> {
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
         .map(str::to_ascii_lowercase)
         .filter(|extension| !extension.is_empty());
     match extension.as_deref() {
-        Some("docx") => Ok(path.to_path_buf()),
+        Some(extension) if extension == expected_extension => Ok(path.to_path_buf()),
         Some(other) => Err(format!(
-            "Unsupported save format \".{other}\". Please save as a .docx file."
+            "Unsupported save format \".{other}\". Please save as a .{expected_extension} file."
         )),
         None => {
             let mut path = path.to_path_buf();
-            path.set_extension("docx");
+            path.set_extension(expected_extension);
             Ok(path)
         }
     }
@@ -719,21 +834,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolves_docx_output_extensions() {
+    fn resolves_output_extensions() {
         assert_eq!(
-            resolve_docx_output_path(Path::new("/tmp/report.docx")).unwrap(),
+            resolve_output_path(Path::new("/tmp/report.docx"), "docx").unwrap(),
             PathBuf::from("/tmp/report.docx")
         );
         assert_eq!(
-            resolve_docx_output_path(Path::new("/tmp/report")).unwrap(),
+            resolve_output_path(Path::new("/tmp/report"), "docx").unwrap(),
             PathBuf::from("/tmp/report.docx")
         );
         assert_eq!(
-            resolve_docx_output_path(Path::new("/tmp/report.DOCX")).unwrap(),
+            resolve_output_path(Path::new("/tmp/report.DOCX"), "docx").unwrap(),
             PathBuf::from("/tmp/report.DOCX")
         );
-        let error = resolve_docx_output_path(Path::new("/tmp/report.pdf")).unwrap_err();
+        assert_eq!(
+            resolve_output_path(Path::new("/tmp/report.pdf"), "pdf").unwrap(),
+            PathBuf::from("/tmp/report.pdf")
+        );
+        assert_eq!(
+            resolve_output_path(Path::new("/tmp/report"), "pdf").unwrap(),
+            PathBuf::from("/tmp/report.pdf")
+        );
+        let error = resolve_output_path(Path::new("/tmp/report.pdf"), "docx").unwrap_err();
         assert!(error.contains("Unsupported save format"));
+        assert!(error.contains(".docx"));
     }
 
     #[test]

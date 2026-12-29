@@ -1,11 +1,13 @@
 use std::path::Path;
 
 use crate::import::{self, LoadedFile};
+use crate::pdf::{self, PdfDocument};
 use crate::word::{self, WordDocument};
 
 pub enum LoadedContent {
     Spreadsheet(LoadedFile),
     Word(WordDocument),
+    Pdf(PdfDocument),
 }
 
 pub fn load_content(path: &Path) -> Result<LoadedContent, String> {
@@ -16,6 +18,7 @@ pub fn load_content(path: &Path) -> Result<LoadedContent, String> {
 
     match extension.as_deref() {
         Some("docx") => word::load_docx(path).map(LoadedContent::Word),
+        Some("pdf") => pdf::load_pdf(path).map(LoadedContent::Pdf),
         Some("doc") => Err(
             "Legacy Word documents (.doc) are not supported. Open the file in Word or LibreOffice and save it as .docx, then try again."
                 .to_owned(),
@@ -70,5 +73,19 @@ mod tests {
         fs::remove_file(&path).ok();
 
         assert!(error.contains("Not a valid .docx file"));
+    }
+
+    #[test]
+    fn routes_pdf_to_pdf_loader_and_reports_invalid_files() {
+        let path = temp_path("broken.pdf");
+        fs::write(&path, b"not a pdf").unwrap();
+
+        let error = match load_content(&path) {
+            Ok(_) => panic!("expected an error"),
+            Err(error) => error,
+        };
+        fs::remove_file(&path).ok();
+
+        assert!(error.contains("Not a valid PDF file"));
     }
 }

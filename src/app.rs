@@ -6,10 +6,10 @@ use egui_extras::{Column, TableBuilder};
 
 use crate::anonymize;
 use crate::document::{self, LoadedContent};
+use crate::document_ui::DocumentSession;
 use crate::export;
 use crate::import::{DataTable, FileFormat, LoadedFile, Sheet};
 use crate::settings;
-use crate::word_ui::WordSession;
 
 const ACCENT: egui::Color32 = egui::Color32::from_rgb(47, 109, 224);
 const ROW_HEIGHT: f32 = 24.0;
@@ -56,7 +56,7 @@ struct AnonymizationPanel<'a> {
 
 pub struct DataViewerApp {
     loaded: Option<LoadedFile>,
-    word: Option<WordSession>,
+    document_session: Option<DocumentSession>,
     selected_sheet: usize,
     marked_columns: Vec<Vec<bool>>,
     primary_key_columns: Vec<Vec<bool>>,
@@ -79,7 +79,7 @@ impl DataViewerApp {
 
         Self {
             loaded: None,
-            word: None,
+            document_session: None,
             selected_sheet: 0,
             marked_columns: Vec::new(),
             primary_key_columns: Vec::new(),
@@ -154,7 +154,7 @@ impl DataViewerApp {
                     .map(|sheet| default_primary_key(sheet.table.columns.len()))
                     .collect();
                 self.anonymized_sheets = vec![false; file.sheets.len()];
-                self.word = None;
+                self.document_session = None;
                 self.loaded = Some(file);
                 self.selected_sheet = 0;
                 self.header_row_draft = None;
@@ -163,35 +163,47 @@ impl DataViewerApp {
                 self.table_id = self.table_id.wrapping_add(1);
             }
             Ok(LoadedContent::Word(word_document)) => {
-                self.loaded = None;
-                self.marked_columns.clear();
-                self.primary_key_columns.clear();
-                self.anonymized_sheets.clear();
-                self.selected_sheet = 0;
-                self.header_row_draft = None;
-                self.word = Some(WordSession::new(
+                self.show_document_session(DocumentSession::new_word(
                     word_document,
                     settings::load_word_terms(),
                     settings::load_word_replacement(),
                 ));
-                self.error = None;
-                self.notice = None;
-                self.table_id = self.table_id.wrapping_add(1);
+            }
+            Ok(LoadedContent::Pdf(pdf_document)) => {
+                self.show_document_session(DocumentSession::new_pdf(
+                    pdf_document,
+                    settings::load_word_terms(),
+                    settings::load_word_replacement(),
+                ));
             }
             Err(error) => self.error = Some(error),
         }
+    }
+
+    fn show_document_session(&mut self, session: DocumentSession) {
+        self.loaded = None;
+        self.marked_columns.clear();
+        self.primary_key_columns.clear();
+        self.anonymized_sheets.clear();
+        self.selected_sheet = 0;
+        self.header_row_draft = None;
+        self.document_session = Some(session);
+        self.error = None;
+        self.notice = None;
+        self.table_id = self.table_id.wrapping_add(1);
     }
 
     fn choose_file(&mut self, ctx: &egui::Context) {
         let mut dialog = rfd::FileDialog::new()
             .set_title("Open file")
             .add_filter(
-                "Supported files (.xlsx, .csv, .docx)",
-                &["xlsx", "csv", "docx"],
+                "Supported files (.xlsx, .csv, .docx, .pdf)",
+                &["xlsx", "csv", "docx", "pdf"],
             )
             .add_filter("Excel workbook (.xlsx)", &["xlsx"])
             .add_filter("CSV file (.csv)", &["csv"])
-            .add_filter("Word document (.docx)", &["docx"]);
+            .add_filter("Word document (.docx)", &["docx"])
+            .add_filter("PDF document (.pdf)", &["pdf"]);
         if let Some(directory) = &self.last_dir {
             dialog = dialog.set_directory(directory);
         }
@@ -237,9 +249,11 @@ impl DataViewerApp {
                 ui.label(egui::RichText::new("Data Anonymizer").strong().size(17.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        egui::RichText::new("Supports Excel (.xlsx), CSV (.csv), and Word (.docx)")
-                            .small()
-                            .weak(),
+                        egui::RichText::new(
+                            "Supports Excel (.xlsx), CSV (.csv), Word (.docx), and PDF (.pdf)",
+                        )
+                        .small()
+                        .weak(),
                     );
                 });
             });
@@ -284,8 +298,8 @@ impl DataViewerApp {
     fn show_central_panel(&mut self, ui: &mut egui::Ui) {
         let mut open_requested = false;
 
-        if let Some(word) = &mut self.word {
-            word.show(ui);
+        if let Some(session) = &mut self.document_session {
+            session.show(ui);
         } else if self.loaded.is_none() {
             if let LoadState::Loading { file_name, .. } = &self.load_state {
                 let offset = (ui.available_height() * 0.3).max(24.0);
@@ -303,7 +317,7 @@ impl DataViewerApp {
                     ui.add_space(6.0);
                     ui.label(
                         egui::RichText::new(
-                            "Open an Excel workbook (.xlsx), CSV file (.csv), or Word document (.docx) to inspect and anonymize its data.",
+                            "Open an Excel workbook (.xlsx), CSV file (.csv), Word document (.docx), or PDF file (.pdf) to inspect and anonymize its data.",
                         )
                         .weak(),
                     );
@@ -850,7 +864,7 @@ impl DataViewerApp {
         painter.text(
             rect.center() + egui::vec2(0.0, 22.0),
             egui::Align2::CENTER_CENTER,
-            "Excel (.xlsx), CSV (.csv), and Word (.docx)",
+            "Excel (.xlsx), CSV (.csv), Word (.docx), and PDF (.pdf)",
             egui::FontId::proportional(15.0),
             egui::Color32::from_gray(210),
         );
@@ -874,8 +888,8 @@ impl eframe::App for DataViewerApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         let _ = settings::save_terms(&self.terms_input);
-        if let Some(word) = &self.word {
-            word.save_settings();
+        if let Some(session) = &self.document_session {
+            session.save_settings();
         }
     }
 }
