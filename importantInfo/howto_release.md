@@ -131,6 +131,10 @@ git show v1.261229.1:Cargo.lock | grep -A1 'name = "data_anonymizer"'
 Install once:
 
 ~~~bash
+distrobox list
+distrobox enter <container-name> ##rust-dev
+echo $CONTAINER_ID          # should print the container name
+sudo pacman -S --needed base-devel pkgconf openssl
 cargo install cargo-release --locked
 ~~~
 
