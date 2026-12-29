@@ -10,11 +10,10 @@ csv = "1.4.0"
 eframe = { version = "0.38.1", default-features = false, features = ["glow", "x11", "wayland", "default_fonts", "system_fonts", "clipboard", "links", "accesskit"] }
 egui_extras = { version = "0.38.1", default-features = false }
 encoding_rs = "0.8.44"
+quick-xml = "0.42.0"
 rfd = "0.18.0"
 rust_xlsxwriter = "0.106.0"
-
-[dev-dependencies]
-zip = { version = "9.9.0", default-features = false }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # The profile that 'dist' will build with
 [profile.dist]

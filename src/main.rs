@@ -1,8 +1,11 @@
 mod anonymize;
 mod app;
+mod document;
 mod export;
 mod import;
 mod settings;
+mod word;
+mod word_ui;
 
 use std::path::PathBuf;
 

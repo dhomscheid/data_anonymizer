@@ -1,10 +1,12 @@
 # Data Anonymizer
 
-A small Rust desktop application that imports Excel workbooks (`.xlsx`) and CSV files (`.csv`), displays their column names and rows in a scrollable table, and can anonymize selected columns.
+A small Rust desktop application that imports Excel workbooks (`.xlsx`), CSV files (`.csv`), and Word documents (`.docx`), displays their data, and anonymizes selected spreadsheet columns or Word document content.
 
 ## Features
 
 - Open files with the **Open file…** button, by drag and drop, or by passing a path on the command line.
+- Excel workbooks and CSV files are shown as scrollable tables; Word documents (`.docx`) are shown as a structured document preview with a suggestions panel.
+- Legacy Word documents (`.doc`) are rejected with a message asking you to save the file as `.docx` first.
 - Excel workbooks: every sheet is loaded and can be selected from a sheet picker.
 - CSV files: comma, semicolon, and tab delimiters are detected automatically. UTF-8 is preferred, with a Windows-1252 fallback for legacy files.
 - Each sheet derives its table from a selectable header row (default: the first non-blank row). Rows above the header stay visible above the table and are included in exports, but are never anonymized. Blank header cells become `Column N`, short rows are padded, and extra cells add new columns.
@@ -53,6 +55,29 @@ Additional controls:
 - Each sheet remembers its own marks, header row, and primary keys while switching between sheets. Loading a new file resets header-row selections, marks, and primary keys to Column 1.
 - On Linux the terms are stored in `~/.config/data_anonymizer/terms.txt` (or `$XDG_CONFIG_HOME/data_anonymizer/terms.txt`), on Windows in `%APPDATA%\data_anonymizer\terms.txt`, and on macOS in `~/Library/Application Support/data_anonymizer/terms.txt`.
 
+## Word documents (.docx)
+
+Word documents use their own search-term list and replacement setting, separate from the spreadsheet terms. The document body, tables, headers, footers, footnotes, endnotes, and comments are all scanned and editable.
+
+1. Open a `.docx` file. The preview lists each document part in reading order, with tables and comments shown in place.
+2. Edit the **Word search terms** list (one term per line):
+   - Plain words and phrases match whole words case-insensitively, for example `John Doe`.
+   - Tags match literally anywhere they occur, case-insensitively; supported tag shapes are `[NAME]`, `{{name}}`, and `<name>`.
+   - Lines starting with `#` are ignored. Duplicate terms are ignored.
+   - An optional per-term replacement can be given with `term => replacement`, for example `Example GmbH => [ORGANIZATION]`.
+3. Edit the global **Replacement value** (default `[REDACTED]`). It is used for terms without an override and for manually marked text.
+4. Click **Scan document** to search the document. Suggestions are listed in the right-hand panel and applied inline in the preview:
+   - Every suggestion is accepted by default. Uncheck **Apply** (or use **Reject all**) to reject a suggestion; rejected matches remain unchanged in the document and are highlighted differently in the preview.
+   - **Accept all** re-enables every suggestion.
+   - **Clear suggestions** removes all automatic and manual suggestions.
+5. To mark text manually, select it in the document preview and click **Mark selected text**. Manual marks are added as accepted suggestions and are kept when the document is scanned again; automatic matches that overlap a manual mark are skipped.
+6. Click **Export anonymized .docx…** to write a copy with all accepted suggestions applied. The original file is never overwritten.
+   - Only text runs affected by accepted suggestions are rewritten; original formatting, styles, images, headers, footers, footnotes, comments, and other package contents are preserved.
+   - Replacements that cross Word's internal text runs are applied correctly, and accepted/rejected suggestions can be mixed in the same paragraph.
+   - The default file name is `<original name>_anonymized.docx`.
+
+Word settings are stored alongside the spreadsheet terms as `word_terms.txt` and `word_replacement.txt` in the same configuration folder (`~/.config/data_anonymizer/` on Linux, `%APPDATA%\data_anonymizer\` on Windows, `~/Library/Application Support/data_anonymizer/` on macOS).
+
 ## Run
 
 All Rust commands run inside the `rust-dev` Distrobox container:
@@ -66,6 +91,7 @@ Open a file directly on startup:
 ```bash
 distrobox enter rust-dev -- cargo run -- /path/to/file.xlsx
 distrobox enter rust-dev -- cargo run -- /path/to/file.csv
+distrobox enter rust-dev -- cargo run -- /path/to/document.docx
 ```
 
 ## Test
