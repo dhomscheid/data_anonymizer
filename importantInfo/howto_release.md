@@ -186,6 +186,22 @@ cargo release patch                    # same-day hotfix
 # Then: Actions tab -> Release workflow -> Releases page
 ~~~
 
+
+## HODA:  cargo patch worflow (same day patches)
+# I. Make your changes, commit them normally
+git add <files> OR git add -a for every file
+git commit -m "fix: whatever you fixed"
+git push origin master            # optional, keeps origin in sync
+
+or both together 
+git add -A && git commit -m "fix: whatever you fixed"
+
+# II. Preview the release (dry-run is default)
+cargo release patch
+
+# II. If the preview looks right, execute
+cargo release patch --execute
+
 ## Troubleshooting
 
 | Symptom | Fix |
