@@ -76,8 +76,15 @@ git push origin v0.1.2
 ~~~bash
 git ls-remote --tags origin | grep v0.1.2
 ~~~
+### HODA result from: git ls-remote --tags origin | grep v0.1.2: 
+(deck@steamdeck data_anonymizer)$ git ls-remote --tags origin | grep v0.1.2
+f445bec77890a21fffa2eb2cb7de6a4a2fa3407f        refs/tags/v0.1.2
+6a832961ce608f29680a011fc0a900d4e0319abe        refs/tags/v0.1.2^{}
+### HODA Explanataion 
+f445bec... refs/tags/v0.1.2 → the annotated tag object (from git tag -a)
+6a83296... refs/tags/v0.1.2^{} → the commit it dereferences to
 
-## Pitfalls (all seen in your own history)
+## Pitfalls (all seen in own history)
 
 **Stale Cargo.lock in the tagged commit.** On v0.1.1 the lockfile was updated
 in `d5be84b` AFTER the tag. Always run `cargo check` and commit `Cargo.lock`
