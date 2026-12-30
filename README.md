@@ -21,6 +21,10 @@ A small Rust desktop application that imports Excel workbooks (`.xlsx`), CSV fil
 
 ## Anonymization
 
+![Animated demo: open example_small.csv, mark columns matching the search terms, anonymize the marked columns using the primary key prefix, and save an anonymized copy](assets/gifs/anonymization.gif)
+
+*Demo: mark matching columns, anonymize them, and save an anonymized copy.*
+
 The anonymization controls are shown whenever a file is loaded. Header-row selection applies to the current sheet; marking and anonymization work across the whole workbook.
 
 1. Select the **Header row** for the active sheet (per sheet). The control uses original row numbers and shows a live preview of the selected row's cells. Click **Apply header row** to rebuild the sheet from the original data using that row as the column names.
@@ -60,6 +64,10 @@ Additional controls:
 
 ## Word documents (.docx)
 
+![Animated demo: open a Word document, scan for terms, reject and re-accept suggestions, and export an anonymized .docx copy](assets/gifs/word-documents.gif)
+
+*Demo: scan a Word document, review its suggestions, and export the anonymized copy.*
+
 Word documents use their own search-term list and replacement setting, separate from the spreadsheet terms. The same document search-term list and replacement value are shared with PDF files. The document body, tables, headers, footers, footnotes, endnotes, and comments are all scanned and editable.
 
 1. Open a `.docx` file. The preview lists each document part in reading order, with tables and comments shown in place.
@@ -82,6 +90,10 @@ Word documents use their own search-term list and replacement setting, separate 
 Word settings are stored alongside the spreadsheet terms as `word_terms.txt` and `word_replacement.txt` in the same configuration folder (`~/.config/data_anonymizer/` on Linux, `%APPDATA%\data_anonymizer\` on Windows, `~/Library/Application Support/data_anonymizer/` on macOS). The same files are used for PDF files.
 
 ## PDF documents (.pdf)
+
+![Animated demo: open a PDF document, scan text and metadata, review suggestions, and export an anonymized .pdf copy](assets/gifs/pdf-documents.gif)
+
+*Demo: scan a PDF, accept the suggestions, and export the anonymized copy.*
 
 PDF files use the same document workflow, **Document search terms**, replacement value, suggestions panel, manual marking, and inline preview as Word documents. The search terms and replacement value are shared with Word documents.
 
@@ -112,6 +124,10 @@ When an XML file is opened, the app asks you to choose one of two modes:
 
 ### Table mode (Excel-style)
 
+![Animated demo: choose XML Table mode, mark matching columns, anonymize the repeated records, and export an anonymized .xml copy](assets/gifs/xml-table-mode.gif)
+
+*Demo: choose Table mode, mark matching columns, anonymize the records, and save the anonymized XML copy.*
+
 - The app detects elements that repeat as siblings (for example `InvoiceHeader` and `InvoiceLine` elements) and shows each repeated record path as a selectable sheet-like **record group**. If no repeated sibling elements are found, Table mode is disabled and Document mode remains available.
 - Direct attributes and leaf child elements of each record become columns. Namespace declarations (`xmlns`, `xmlns:*`) are excluded. Nested leaf fields are shown with their path, for example `Address/Street`, and repeated child elements get numbered columns such as `Phone (2)`. Attribute columns are prefixed with `@`.
 - Table mode shares the spreadsheet **Search terms** (`terms.txt`) and uses the same **Mark matching columns**, primary key (including composite keys), **Anonymize marked columns**, **Reset**, and **Save as…** workflow. The first column is the default primary key, so choose a different primary key if the first column should itself be anonymized.
@@ -119,6 +135,10 @@ When an XML file is opened, the app asks you to choose one of two modes:
 - Export writes `<name>_anonymized.xml` and only rewrites cell values that changed. The XML declaration, namespaces and prefixes, element structure, whitespace/formatting, comments, processing instructions, and untouched values are preserved. Replacement text is escaped for XML text or attribute context as appropriate.
 
 ### Document mode (tags and keywords)
+
+![Animated demo: choose XML Document mode, add a search term, scan element text, attributes, and XML comments, and export an anonymized .xml copy](assets/gifs/xml-document-mode.gif)
+
+*Demo: choose Document mode, add a search term, scan the XML content and comments, and export the anonymized copy.*
 
 - Document mode uses the shared Word/PDF **Document search terms** (`word_terms.txt`) and **Replacement value** (`word_replacement.txt`). It scans element text content (including CDATA), non-namespace attribute values, and XML comments.
 - XML comments are shown in a separate **Comments** section. The **Include XML comments** checkbox is enabled by default; when unchecked, comments are hidden from the preview, excluded from scanning, and left unchanged in the exported file.
