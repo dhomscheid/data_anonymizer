@@ -1,6 +1,6 @@
 [package]
 name = "data_anonymizer"
-version = "1.261229.3"
+version = "1.261230.1"
 edition = "2024"
 repository = "https://github.com/dhomscheid/data_anonymizer"
 
