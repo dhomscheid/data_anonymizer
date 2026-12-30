@@ -1,11 +1,12 @@
 # Data Anonymizer
 
-A small Rust desktop application that imports Excel workbooks (`.xlsx`), CSV files (`.csv`), Word documents (`.docx`), and PDF files (`.pdf`), displays their data, and anonymizes selected spreadsheet columns or document content.
+A small Rust desktop application that imports Excel workbooks (`.xlsx`), CSV files (`.csv`), Word documents (`.docx`), PDF files (`.pdf`), and XML files (`.xml`), displays their data, and anonymizes selected spreadsheet columns or document content.
 
 ## Features
 
 - Open files with the **Open file…** button, by drag and drop, or by passing a path on the command line.
-- Excel workbooks and CSV files are shown as scrollable tables; Word documents (`.docx`) and PDF files (`.pdf`) are shown as a structured document preview with a suggestions panel.
+- Excel workbooks and CSV files are shown as scrollable tables; Word documents (`.docx`), PDF files (`.pdf`), and XML files (`.xml`, Document mode) are shown as a structured document preview with a suggestions panel. XML files can also be opened in a table-like mode.
+- XML files let you choose between **Table mode** (repeated XML records mapped to rows and columns, using the spreadsheet workflow) and **Document mode** (element text, attribute values, and optional comments scanned with the shared tag/keyword workflow).
 - Legacy Word documents (`.doc`) are rejected with a message asking you to save the file as `.docx` first.
 - Scanned or image-only PDFs are rejected with a clear message; **OCR is not supported currently** and is planned for a later patch.
 - Excel workbooks: every sheet is loaded and can be selected from a sheet picker.
@@ -104,6 +105,35 @@ Export behavior and limitations:
 - **Scanned/image-only PDFs are not supported yet: OCR is not supported currently and is planned for a later patch.** PDFs containing invisible text (for example an OCR text layer) are rejected as well.
 - Encrypted/password-protected PDFs, PDFs with XFA forms, PDFs with text inside embedded Form XObjects, and PDFs whose fonts cannot be decoded reliably are rejected with an explanatory error rather than risk leaving sensitive text unanonymized.
 
+## XML files (.xml)
+
+When an XML file is opened, the app asks you to choose one of two modes:
+
+### Table mode (Excel-style)
+
+- The app detects elements that repeat as siblings (for example `InvoiceHeader` and `InvoiceLine` elements) and shows each repeated record path as a selectable sheet-like **record group**. If no repeated sibling elements are found, Table mode is disabled and Document mode remains available.
+- Direct attributes and leaf child elements of each record become columns. Namespace declarations (`xmlns`, `xmlns:*`) are excluded. Nested leaf fields are shown with their path, for example `Address/Street`, and repeated child elements get numbered columns such as `Phone (2)`. Attribute columns are prefixed with `@`.
+- Table mode shares the spreadsheet **Search terms** (`terms.txt`) and uses the same **Mark matching columns**, primary key (including composite keys), **Anonymize marked columns**, **Reset**, and **Save as…** workflow. The first column is the default primary key, so choose a different primary key if the first column should itself be anonymized.
+- `Mark matching columns` checks every detected record group; matching is case-insensitive against the column headers.
+- Export writes `<name>_anonymized.xml` and only rewrites cell values that changed. The XML declaration, namespaces and prefixes, element structure, whitespace/formatting, comments, processing instructions, and untouched values are preserved. Replacement text is escaped for XML text or attribute context as appropriate.
+
+### Document mode (tags and keywords)
+
+- Document mode uses the shared Word/PDF **Document search terms** (`word_terms.txt`) and **Replacement value** (`word_replacement.txt`). It scans element text content (including CDATA), non-namespace attribute values, and XML comments.
+- XML comments are shown in a separate **Comments** section. The **Include XML comments** checkbox is enabled by default; when unchecked, comments are hidden from the preview, excluded from scanning, and left unchanged in the exported file.
+- The preview shows each block with an XPath-like location such as `/Invoices/Invoice[2]/CustomerName` or `/Invoices/Invoice[1]/@email`. Suggestions, **Accept all** / **Reject all**, **Mark selected text**, and the global replacement value work the same way as for Word and PDF files.
+- Export writes `<name>_anonymized.xml` and only rewrites targeted text nodes, attribute values, or comments. XML declarations, namespaces/prefixes, formatting/whitespace, comments, processing instructions, and CDATA sections are preserved except for the changed values. Replacements are XML-escaped, edited CDATA values remain CDATA, and comment replacements are made safe for XML comment syntax.
+- Element and attribute names are never renamed, because renaming tags would change the XML schema for consumers of the file.
+
+### XML encoding and limitations
+
+- UTF-8 (with or without a BOM), UTF-16 with a BOM, and other encodings recognized by the XML declaration (for example `windows-1252`) are supported. The original encoding and BOM are preserved on export.
+- Malformed XML, DTD declarations (`<!DOCTYPE ...>`), unknown entity references, and files whose declared encoding cannot be decoded are rejected with an explanatory error. DTD-defined or external entities are not resolved.
+- XML files with only empty elements may have no table groups or document blocks to anonymize.
+- The original XML file is never overwritten.
+- For large tabular XML files, prefer Table mode; Document mode shows every text, attribute, and comment block in the preview and suggestions UI.
+- Example XML files are included in `src/example/example_xml_customers.xml` and `src/example/example_xml_sales_invoices.xml`.
+
 ## Run
 
 All Rust commands run inside the `rust-dev` Distrobox container:
@@ -119,6 +149,7 @@ distrobox enter rust-dev -- cargo run -- /path/to/file.xlsx
 distrobox enter rust-dev -- cargo run -- /path/to/file.csv
 distrobox enter rust-dev -- cargo run -- /path/to/document.docx
 distrobox enter rust-dev -- cargo run -- /path/to/document.pdf
+distrobox enter rust-dev -- cargo run -- /path/to/data.xml
 ```
 
 ## Test

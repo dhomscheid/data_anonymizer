@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Demo customer data. All details are fictitious. Last review: Jane Doe -->
+<Customers xmlns:contact="urn:example:contact">
+  <Customer id="C001" email="alice.miller@example.com" phone="+49 30 555-0101" contact:preferred="email">
+    <Name>Alice Miller</Name>
+    <Address>
+      <Street>Main Street 1</Street>
+      <City>Berlin</City>
+      <PostalCode>10115</PostalCode>
+    </Address>
+    <Notes><![CDATA[Preferred contact: [NAME] / [PHONE]]]></Notes>
+    <!-- Account owner: Alice Miller -->
+  </Customer>
+  <Customer id="C002" email="bob.becker@example.com" phone="+49 40 555-0102" contact:preferred="email">
+    <Name>Bob Becker</Name>
+    <Address>
+      <Street>Second Street 2</Street>
+      <City>Hamburg</City>
+      <PostalCode>20095</PostalCode>
+    </Address>
+    <!-- Account owner: Bob Becker -->
+  </Customer>
+  <Customer id="C003" email="carla.schmidt@example.com" phone="+49 89 555-0103" contact:preferred="email">
+    <Name>Carla Schmidt</Name>
+    <Address>
+      <Street>Garden Avenue 3</Street>
+      <City>Munich</City>
+      <PostalCode>80331</PostalCode>
+    </Address>
+    <!-- Account owner: Carla Schmidt -->
+  </Customer>
+  <Customer id="C004" email="david.weber@example.com" phone="+49 221 555-0104" contact:preferred="email">
+    <Name>David Weber</Name>
+    <Address>
+      <Street>Station Road 4</Street>
+      <City>Cologne</City>
+      <PostalCode>50667</PostalCode>
+    </Address>
+    <!-- Account owner: David Weber -->
+  </Customer>
+  <Customer id="C005" email="elena.fischer@example.com" phone="+49 69 555-0105" contact:preferred="email">
+    <Name>Elena Fischer</Name>
+    <Address>
+      <Street>River Lane 5</Street>
+      <City>Frankfurt</City>
+      <PostalCode>60311</PostalCode>
+    </Address>
+    <!-- Account owner: Elena Fischer -->
+  </Customer>
+</Customers>

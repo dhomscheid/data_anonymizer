@@ -7,6 +7,7 @@ mod import;
 mod pdf;
 mod settings;
 mod word;
+mod xml;
 
 use std::path::PathBuf;
 

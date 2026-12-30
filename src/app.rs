@@ -10,6 +10,7 @@ use crate::document_ui::DocumentSession;
 use crate::export;
 use crate::import::{DataTable, FileFormat, LoadedFile, Sheet};
 use crate::settings;
+use crate::xml::{self, XmlDocument};
 
 const ACCENT: egui::Color32 = egui::Color32::from_rgb(47, 109, 224);
 const ROW_HEIGHT: f32 = 24.0;
@@ -52,11 +53,20 @@ struct AnonymizationPanel<'a> {
     can_save: bool,
     has_any_columns: bool,
     can_anonymize: bool,
+    is_xml: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum XmlMode {
+    Table,
+    Document,
 }
 
 pub struct DataViewerApp {
     loaded: Option<LoadedFile>,
     document_session: Option<DocumentSession>,
+    xml_choice: Option<XmlDocument>,
+    xml_table: Option<XmlDocument>,
     selected_sheet: usize,
     marked_columns: Vec<Vec<bool>>,
     primary_key_columns: Vec<Vec<bool>>,
@@ -80,6 +90,8 @@ impl DataViewerApp {
         Self {
             loaded: None,
             document_session: None,
+            xml_choice: None,
+            xml_table: None,
             selected_sheet: 0,
             marked_columns: Vec::new(),
             primary_key_columns: Vec::new(),
@@ -143,24 +155,7 @@ impl DataViewerApp {
 
         match result {
             Ok(LoadedContent::Spreadsheet(file)) => {
-                self.marked_columns = file
-                    .sheets
-                    .iter()
-                    .map(|sheet| vec![false; sheet.table.columns.len()])
-                    .collect();
-                self.primary_key_columns = file
-                    .sheets
-                    .iter()
-                    .map(|sheet| default_primary_key(sheet.table.columns.len()))
-                    .collect();
-                self.anonymized_sheets = vec![false; file.sheets.len()];
-                self.document_session = None;
-                self.loaded = Some(file);
-                self.selected_sheet = 0;
-                self.header_row_draft = None;
-                self.error = None;
-                self.notice = None;
-                self.table_id = self.table_id.wrapping_add(1);
+                self.show_table_file(file, None);
             }
             Ok(LoadedContent::Word(word_document)) => {
                 self.show_document_session(DocumentSession::new_word(
@@ -176,12 +171,74 @@ impl DataViewerApp {
                     settings::load_word_replacement(),
                 ));
             }
+            Ok(LoadedContent::Xml(document)) => {
+                self.show_xml_mode_choice(document);
+            }
             Err(error) => self.error = Some(error),
+        }
+    }
+
+    fn show_table_file(&mut self, file: LoadedFile, xml_table: Option<XmlDocument>) {
+        self.marked_columns = file
+            .sheets
+            .iter()
+            .map(|sheet| vec![false; sheet.table.columns.len()])
+            .collect();
+        self.primary_key_columns = file
+            .sheets
+            .iter()
+            .map(|sheet| default_primary_key(sheet.table.columns.len()))
+            .collect();
+        self.anonymized_sheets = vec![false; file.sheets.len()];
+        self.document_session = None;
+        self.xml_choice = None;
+        self.xml_table = xml_table;
+        self.loaded = Some(file);
+        self.selected_sheet = 0;
+        self.header_row_draft = None;
+        self.error = None;
+        self.notice = None;
+        self.table_id = self.table_id.wrapping_add(1);
+    }
+
+    fn show_xml_mode_choice(&mut self, document: XmlDocument) {
+        self.loaded = None;
+        self.document_session = None;
+        self.xml_table = None;
+        self.marked_columns.clear();
+        self.primary_key_columns.clear();
+        self.anonymized_sheets.clear();
+        self.selected_sheet = 0;
+        self.header_row_draft = None;
+        self.xml_choice = Some(document);
+        self.error = None;
+        self.notice = None;
+        self.table_id = self.table_id.wrapping_add(1);
+    }
+
+    fn choose_xml_mode(&mut self, mode: XmlMode) {
+        let Some(document) = self.xml_choice.take() else {
+            return;
+        };
+        match mode {
+            XmlMode::Table => {
+                let file = document.to_loaded_file();
+                self.show_table_file(file, Some(document));
+            }
+            XmlMode::Document => {
+                self.show_document_session(DocumentSession::new_xml(
+                    document,
+                    settings::load_word_terms(),
+                    settings::load_word_replacement(),
+                ));
+            }
         }
     }
 
     fn show_document_session(&mut self, session: DocumentSession) {
         self.loaded = None;
+        self.xml_choice = None;
+        self.xml_table = None;
         self.marked_columns.clear();
         self.primary_key_columns.clear();
         self.anonymized_sheets.clear();
@@ -197,13 +254,14 @@ impl DataViewerApp {
         let mut dialog = rfd::FileDialog::new()
             .set_title("Open file")
             .add_filter(
-                "Supported files (.xlsx, .csv, .docx, .pdf)",
-                &["xlsx", "csv", "docx", "pdf"],
+                "Supported files (.xlsx, .csv, .docx, .pdf, .xml)",
+                &["xlsx", "csv", "docx", "pdf", "xml"],
             )
             .add_filter("Excel workbook (.xlsx)", &["xlsx"])
             .add_filter("CSV file (.csv)", &["csv"])
             .add_filter("Word document (.docx)", &["docx"])
-            .add_filter("PDF document (.pdf)", &["pdf"]);
+            .add_filter("PDF document (.pdf)", &["pdf"])
+            .add_filter("XML file (.xml)", &["xml"]);
         if let Some(directory) = &self.last_dir {
             dialog = dialog.set_directory(directory);
         }
@@ -250,7 +308,7 @@ impl DataViewerApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         egui::RichText::new(
-                            "Supports Excel (.xlsx), CSV (.csv), Word (.docx), and PDF (.pdf)",
+                            "Supports Excel (.xlsx), CSV (.csv), Word (.docx), PDF (.pdf), and XML (.xml)",
                         )
                         .small()
                         .weak(),
@@ -298,7 +356,11 @@ impl DataViewerApp {
     fn show_central_panel(&mut self, ui: &mut egui::Ui) {
         let mut open_requested = false;
 
-        if let Some(session) = &mut self.document_session {
+        if self.xml_choice.is_some() {
+            if let Some(choice) = self.show_xml_mode_chooser(ui) {
+                self.choose_xml_mode(choice);
+            }
+        } else if let Some(session) = &mut self.document_session {
             session.show(ui);
         } else if self.loaded.is_none() {
             if let LoadState::Loading { file_name, .. } = &self.load_state {
@@ -317,7 +379,7 @@ impl DataViewerApp {
                     ui.add_space(6.0);
                     ui.label(
                         egui::RichText::new(
-                            "Open an Excel workbook (.xlsx), CSV file (.csv), Word document (.docx), or PDF file (.pdf) to inspect and anonymize its data.",
+                            "Open an Excel workbook (.xlsx), CSV file (.csv), Word document (.docx), PDF file (.pdf), or XML file (.xml) to inspect and anonymize its data.",
                         )
                         .weak(),
                     );
@@ -346,6 +408,121 @@ impl DataViewerApp {
         }
     }
 
+    fn show_xml_mode_chooser(&self, ui: &mut egui::Ui) -> Option<XmlMode> {
+        let Some(document) = &self.xml_choice else {
+            return None;
+        };
+        let mut choice = None;
+        let offset = (ui.available_height() * 0.10).max(16.0);
+        ui.add_space(offset);
+        ui.vertical_centered(|ui| {
+            ui.set_max_width(680.0);
+            ui.label(egui::RichText::new("Choose XML mode").heading());
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(&document.file_name)
+                    .strong()
+                    .size(16.0),
+            );
+            ui.label(
+                egui::RichText::new(document.path.display().to_string())
+                    .small()
+                    .weak(),
+            );
+            ui.add_space(12.0);
+
+            let group_count = document.groups.len();
+            let block_count = document.document_block_count();
+            ui.label(format!(
+                "Detected {} · {}",
+                if group_count == 1 {
+                    "1 repeated record group".to_owned()
+                } else {
+                    format!("{group_count} repeated record groups")
+                },
+                if block_count == 1 {
+                    "1 text, attribute, or comment block".to_owned()
+                } else {
+                    format!("{block_count} text, attribute, and comment blocks")
+                }
+            ));
+            if group_count > 0 {
+                let paths = document
+                    .table_group_paths()
+                    .take(4)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let suffix = if group_count > 4 { ", …" } else { "" };
+                ui.label(
+                    egui::RichText::new(format!("Record groups: {paths}{suffix}"))
+                        .small()
+                        .weak(),
+                );
+            }
+            ui.add_space(14.0);
+
+            let frame = egui::Frame::new()
+                .fill(ui.visuals().faint_bg_color)
+                .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(18, 14));
+            frame.show(ui, |ui| {
+                ui.set_width(600.0);
+                let table_enabled = document.has_table_groups();
+                let table_button = if table_enabled {
+                    ui.add(
+                        primary_button("Table mode — Excel-style anonymization")
+                            .min_size(egui::vec2(360.0, 36.0)),
+                    )
+                    .on_hover_text(
+                        "Treat repeated XML elements as rows and their child elements/attributes as columns. Reuses the spreadsheet terms, matching, and primary-key rules.",
+                    )
+                } else {
+                    ui.add_enabled(
+                        false,
+                        primary_button("Table mode — Excel-style anonymization")
+                            .min_size(egui::vec2(360.0, 36.0)),
+                    )
+                    .on_disabled_hover_text(
+                        "No repeated sibling elements were detected, so no table rows can be built. Use Document mode instead.",
+                    )
+                };
+                if table_button.clicked() {
+                    choice = Some(XmlMode::Table);
+                }
+                ui.label(
+                    egui::RichText::new(
+                        "Repeated record elements become selectable sheet-like views; direct child elements and attributes become columns, and the existing spreadsheet terms and primary-key rules apply.",
+                    )
+                    .small()
+                    .weak(),
+                );
+                ui.add_space(12.0);
+
+                if ui
+                    .add(
+                        primary_button("Document mode — tags & keywords")
+                            .min_size(egui::vec2(360.0, 36.0)),
+                    )
+                    .on_hover_text(
+                        "Scan element text, attribute values, and optional comments with the shared Word/PDF document search terms, suggestions, manual marking, and replacement value.",
+                    )
+                    .clicked()
+                {
+                    choice = Some(XmlMode::Document);
+                }
+                ui.label(
+                    egui::RichText::new(
+                        "Scan element text, attribute values, and XML comments with the shared Word/PDF document search terms, review suggestions, mark text manually, and export a copy with only accepted changes.",
+                    )
+                    .small()
+                    .weak(),
+                );
+            });
+        });
+        choice
+    }
+
     fn show_loaded_file(&mut self, ui: &mut egui::Ui) {
         if self
             .loaded
@@ -371,7 +548,7 @@ impl DataViewerApp {
                 );
                 file_label.on_hover_text(file.path.display().to_string());
 
-                if file.format == FileFormat::Xlsx {
+                if matches!(file.format, FileFormat::Xlsx | FileFormat::Xml) {
                     ui.separator();
                     if file.sheets.len() > 1 {
                         let selected_name = file
@@ -386,14 +563,24 @@ impl DataViewerApp {
                                 }
                             });
                     } else if let Some(sheet) = file.sheets.first() {
-                        ui.label(egui::RichText::new(format!("Sheet: {}", sheet.name)).weak());
+                        let label = if file.format == FileFormat::Xml {
+                            format!("Record group: {}", sheet.name)
+                        } else {
+                            format!("Sheet: {}", sheet.name)
+                        };
+                        ui.label(egui::RichText::new(label).weak());
                     }
                 }
 
                 if let Some(sheet) = file.sheets.get(selected_sheet) {
                     ui.separator();
                     if sheet.table.is_empty() {
-                        ui.label(egui::RichText::new("Empty sheet").weak());
+                        let empty_label = if file.format == FileFormat::Xml {
+                            "Empty record group"
+                        } else {
+                            "Empty sheet"
+                        };
+                        ui.label(egui::RichText::new(empty_label).weak());
                     } else {
                         ui.label(format!(
                             "{} × {}",
@@ -482,6 +669,7 @@ impl DataViewerApp {
                     can_save,
                     has_any_columns,
                     can_anonymize,
+                    is_xml: file.format == FileFormat::Xml,
                 },
             )
         };
@@ -509,16 +697,22 @@ impl DataViewerApp {
             let Some(sheet) = file.sheets.get(self.selected_sheet) else {
                 return;
             };
+            let is_xml = file.format == FileFormat::Xml;
 
-            show_preamble_rows(ui, sheet, self.table_id);
+            if !is_xml {
+                show_preamble_rows(ui, sheet, self.table_id);
+            }
 
             if sheet.table.is_empty() {
                 let offset = (ui.available_height() * 0.2).max(24.0);
                 ui.add_space(offset);
                 ui.vertical_centered(|ui| {
-                    ui.label(
-                        egui::RichText::new(format!("Sheet \"{}\" is empty.", sheet.name)).strong(),
-                    );
+                    let empty_message = if is_xml {
+                        format!("Record group \"{}\" is empty.", sheet.name)
+                    } else {
+                        format!("Sheet \"{}\" is empty.", sheet.name)
+                    };
+                    ui.label(egui::RichText::new(empty_message).strong());
                     ui.add_space(4.0);
                     ui.label(
                         egui::RichText::new("There are no columns or rows to display.").weak(),
@@ -536,13 +730,18 @@ impl DataViewerApp {
                 let Some(marked) = self.marked_columns.get_mut(self.selected_sheet) else {
                     return;
                 };
+                let first_row_number = if is_xml {
+                    1
+                } else {
+                    sheet.first_data_row_number()
+                };
                 show_data_table(
                     ui,
                     &sheet.table,
                     marked,
                     primary_key_columns,
                     self.table_id,
-                    sheet.first_data_row_number(),
+                    first_row_number,
                 )
             }
         };
@@ -577,7 +776,7 @@ impl DataViewerApp {
             self.error = Some(error);
         }
 
-        let marks_per_sheet = {
+        let (marks_per_sheet, is_xml) = {
             let Some(file) = self.loaded.as_ref() else {
                 return;
             };
@@ -586,7 +785,10 @@ impl DataViewerApp {
                 .iter()
                 .map(|sheet| sheet.table.columns.as_slice())
                 .collect();
-            anonymize::matching_marks(&columns_per_sheet, &self.primary_key_columns, &terms)
+            (
+                anonymize::matching_marks(&columns_per_sheet, &self.primary_key_columns, &terms),
+                file.format == FileFormat::Xml,
+            )
         };
 
         if marks_per_sheet.len() == self.marked_columns.len() {
@@ -612,7 +814,7 @@ impl DataViewerApp {
             format!(
                 "Marked {} across {}.",
                 column_count_label(total_matches),
-                sheet_count_label(matched_sheets)
+                file_scope_count_label(is_xml, matched_sheets)
             )
         });
     }
@@ -648,6 +850,10 @@ impl DataViewerApp {
             })
             .collect();
 
+        let is_xml = self
+            .loaded
+            .as_ref()
+            .is_some_and(|file| file.format == FileFormat::Xml);
         let Some(file) = self.loaded.as_mut() else {
             return;
         };
@@ -687,7 +893,7 @@ impl DataViewerApp {
         self.table_id = self.table_id.wrapping_add(1);
         self.notice = Some(format!(
             "Anonymized {}: {} ({} non-empty).",
-            sheet_count_label(changed_sheets.len()),
+            file_scope_count_label(is_xml, changed_sheets.len()),
             column_count_label(total_columns),
             cell_count_label(total_cells)
         ));
@@ -795,6 +1001,7 @@ impl DataViewerApp {
                 FileFormat::Xlsx => dialog
                     .add_filter("Excel workbook (.xlsx)", &["xlsx"])
                     .add_filter("CSV file (.csv)", &["csv"]),
+                FileFormat::Xml => dialog.add_filter("XML file (.xml)", &["xml"]),
             };
             if let Some(directory) = file
                 .path
@@ -818,7 +1025,12 @@ impl DataViewerApp {
             }
         };
 
-        let result = {
+        let result = if format == FileFormat::Xml {
+            match (self.xml_table.as_ref(), self.loaded.as_ref()) {
+                (Some(document), Some(file)) => xml::export_table(document, file, &path),
+                _ => Err("The loaded XML source is no longer available for export.".to_owned()),
+            }
+        } else {
             let Some(file) = self.loaded.as_ref() else {
                 return;
             };
@@ -864,7 +1076,7 @@ impl DataViewerApp {
         painter.text(
             rect.center() + egui::vec2(0.0, 22.0),
             egui::Align2::CENTER_CENTER,
-            "Excel (.xlsx), CSV (.csv), Word (.docx), and PDF (.pdf)",
+            "Excel (.xlsx), CSV (.csv), Word (.docx), PDF (.pdf), and XML (.xml)",
             egui::FontId::proportional(15.0),
             egui::Color32::from_gray(210),
         );
@@ -923,7 +1135,10 @@ fn show_anonymization_controls(
         can_save,
         has_any_columns,
         can_anonymize,
+        is_xml,
     } = panel;
+    let scope_singular = if is_xml { "record group" } else { "sheet" };
+    let scope_plural = if is_xml { "record groups" } else { "sheets" };
     let mut action = None;
     let mut terms_changed = false;
     let mut header_draft_changed = false;
@@ -939,7 +1154,8 @@ fn show_anonymization_controls(
         .inner_margin(egui::Margin::symmetric(10, 8));
 
     frame.show(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
+        if !is_xml {
+            ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("Header row").strong());
             if has_raw_rows {
                 let min_row = sheet.first_row;
@@ -1017,6 +1233,7 @@ fn show_anonymization_controls(
                 .weak(),
             );
             ui.add_space(6.0);
+        }
         }
 
         if sheet.table.columns.is_empty() {
@@ -1104,9 +1321,9 @@ fn show_anonymization_controls(
             terms_changed = response.changed();
         });
         ui.label(
-            egui::RichText::new(
-                "Comma-separated terms. Matching is case-insensitive against column headers across all sheets; primary key columns are never anonymized.",
-            )
+            egui::RichText::new(format!(
+                "Comma-separated terms. Matching is case-insensitive against column headers across all {scope_plural}; primary key columns are never anonymized."
+            ))
             .small()
             .weak(),
         );
@@ -1116,11 +1333,12 @@ fn show_anonymization_controls(
             let mark_button =
                 ui.add_enabled(has_any_columns, egui::Button::new("Mark matching columns"));
             let mark_button = if has_any_columns {
-                mark_button.on_hover_text(
-                    "Check every sheet and mark columns matching the search terms (replaces all existing marks).",
-                )
+                mark_button.on_hover_text(format!(
+                    "Check every {scope_singular} and mark columns matching the search terms (replaces all existing marks)."
+                ))
             } else {
-                mark_button.on_disabled_hover_text("No sheet has columns to mark.")
+                mark_button
+                    .on_disabled_hover_text(format!("No {scope_singular} has columns to mark."))
             };
             if mark_button.clicked() {
                 action = Some(AnonymizeAction::MarkMatching);
@@ -1129,8 +1347,9 @@ fn show_anonymization_controls(
             let anonymize_button =
                 ui.add_enabled(can_anonymize, primary_button("Anonymize marked columns"));
             let anonymize_button = if can_anonymize {
-                anonymize_button
-                    .on_hover_text("Replace the cells in all marked columns on every sheet.")
+                anonymize_button.on_hover_text(format!(
+                    "Replace the cells in all marked columns on every {scope_singular}."
+                ))
             } else if total_marked_columns == 0 {
                 anonymize_button.on_disabled_hover_text("Mark at least one column first.")
             } else {
@@ -1142,9 +1361,15 @@ fn show_anonymization_controls(
 
             let save_button = ui.add_enabled(can_save, egui::Button::new("Save as…"));
             let save_button = if can_save {
-                save_button.on_hover_text("Save an anonymized copy as .xlsx or .csv.")
+                save_button.on_hover_text(if is_xml {
+                    "Save an anonymized copy as .xml."
+                } else {
+                    "Save an anonymized copy as .xlsx or .csv."
+                })
             } else {
-                save_button.on_disabled_hover_text("Anonymize at least one sheet before saving.")
+                save_button.on_disabled_hover_text(format!(
+                    "Anonymize at least one {scope_singular} before saving."
+                ))
             };
             if save_button.clicked() {
                 action = Some(AnonymizeAction::SaveAs);
@@ -1152,9 +1377,11 @@ fn show_anonymization_controls(
 
             let reset_button = ui.add_enabled(can_reset, egui::Button::new("Reset"));
             let reset_button = if can_reset {
-                reset_button.on_hover_text(
-                    "Restore the originally loaded data and clear all marks. Selected header rows and primary keys are kept.",
-                )
+                reset_button.on_hover_text(if is_xml {
+                    "Restore the originally loaded XML data and clear all marks. Selected primary keys are kept."
+                } else {
+                    "Restore the originally loaded data and clear all marks. Selected header rows and primary keys are kept."
+                })
             } else {
                 reset_button.on_disabled_hover_text("Nothing to reset.")
             };
@@ -1170,7 +1397,7 @@ fn show_anonymization_controls(
                     egui::RichText::new(format!(
                         "{} marked across {}",
                         column_count_label(total_marked_columns),
-                        sheet_count_label(marked_sheet_count)
+                        file_scope_count_label(is_xml, marked_sheet_count)
                     ))
                     .strong(),
                 );
@@ -1180,7 +1407,7 @@ fn show_anonymization_controls(
                         "{} marked here · {} across {}",
                         column_count_label(current_marked_count),
                         column_count_label(total_marked_columns),
-                        sheet_count_label(marked_sheet_count)
+                        file_scope_count_label(is_xml, marked_sheet_count)
                     ))
                     .strong(),
                 );
@@ -1201,7 +1428,7 @@ fn show_anonymization_controls(
                 ui.label(
                     egui::RichText::new(format!(
                         "{} anonymized",
-                        sheet_count_label(anonymized_sheet_count)
+                        file_scope_count_label(is_xml, anonymized_sheet_count)
                     ))
                     .weak(),
                 );
@@ -1433,6 +1660,21 @@ fn column_count_label(count: usize) -> String {
 
 fn sheet_count_label(count: usize) -> String {
     format!("{count} {}", if count == 1 { "sheet" } else { "sheets" })
+}
+
+fn file_scope_count_label(is_xml: bool, count: usize) -> String {
+    if is_xml {
+        format!(
+            "{count} {}",
+            if count == 1 {
+                "record group"
+            } else {
+                "record groups"
+            }
+        )
+    } else {
+        sheet_count_label(count)
+    }
 }
 
 fn cell_count_label(count: usize) -> String {

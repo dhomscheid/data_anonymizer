@@ -11,6 +11,7 @@ const DELIMITER_CANDIDATES: [u8; 3] = *b",;\t";
 pub enum FileFormat {
     Csv,
     Xlsx,
+    Xml,
 }
 
 impl FileFormat {
@@ -18,6 +19,7 @@ impl FileFormat {
         match self {
             Self::Csv => "csv",
             Self::Xlsx => "xlsx",
+            Self::Xml => "xml",
         }
     }
 }
@@ -118,12 +120,12 @@ pub fn load_file(path: &Path) -> Result<LoadedFile, String> {
         Some("xlsx") => FileFormat::Xlsx,
         Some(other) => {
             return Err(format!(
-                "Unsupported file type \".{other}\". Please choose an .xlsx, .csv, .docx, or .pdf file."
+                "Unsupported file type \".{other}\". Please choose an .xlsx, .csv, .docx, .pdf, or .xml file."
             ));
         }
         None => {
             return Err(
-                "The selected file has no extension. Please choose an .xlsx, .csv, .docx, or .pdf file."
+                "The selected file has no extension. Please choose an .xlsx, .csv, .docx, .pdf, or .xml file."
                     .to_owned(),
             );
         }
@@ -139,6 +141,12 @@ pub fn load_file(path: &Path) -> Result<LoadedFile, String> {
         }
         FileFormat::Xlsx => parse_xlsx(BufReader::new(file))
             .map_err(|error| format!("Could not read \"{file_name}\": {error}"))?,
+        FileFormat::Xml => {
+            return Err(
+                "XML files are handled by the XML loader rather than the spreadsheet loader."
+                    .to_owned(),
+            );
+        }
     };
 
     Ok(LoadedFile {
