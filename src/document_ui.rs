@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 
-use crate::pdf::{self, PdfDocument};
-use crate::settings;
-use crate::word::{self, DocumentPart, HighlightKind, Suggestion, WordDocument};
-use crate::xml::{self, XmlDocument};
+use data_anonymizer::pdf::{self, PdfDocument};
+use data_anonymizer::settings;
+use data_anonymizer::word::{self, DocumentPart, HighlightKind, Suggestion, WordDocument};
+use data_anonymizer::xml::{self, XmlDocument};
 
 const ACCENT: egui::Color32 = egui::Color32::from_rgb(47, 109, 224);
 const ACCEPTED_HIGHLIGHT: egui::Color32 =

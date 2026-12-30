@@ -4,13 +4,13 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 
-use crate::anonymize;
-use crate::document::{self, LoadedContent};
 use crate::document_ui::DocumentSession;
-use crate::export;
-use crate::import::{DataTable, FileFormat, LoadedFile, Sheet};
-use crate::settings;
-use crate::xml::{self, XmlDocument};
+use data_anonymizer::anonymize;
+use data_anonymizer::document::{self, LoadedContent};
+use data_anonymizer::export;
+use data_anonymizer::import::{DataTable, FileFormat, LoadedFile, Sheet};
+use data_anonymizer::settings;
+use data_anonymizer::xml::{self, XmlDocument};
 
 const ACCENT: egui::Color32 = egui::Color32::from_rgb(47, 109, 224);
 const ROW_HEIGHT: f32 = 24.0;

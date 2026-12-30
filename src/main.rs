@@ -1,13 +1,5 @@
-mod anonymize;
 mod app;
-mod document;
 mod document_ui;
-mod export;
-mod import;
-mod pdf;
-mod settings;
-mod word;
-mod xml;
 
 use std::path::PathBuf;
 

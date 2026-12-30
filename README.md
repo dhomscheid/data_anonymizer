@@ -1,10 +1,11 @@
 # Data Anonymizer
 
-A small Rust desktop application that imports Excel workbooks (`.xlsx`), CSV files (`.csv`), Word documents (`.docx`), PDF files (`.pdf`), and XML files (`.xml`), displays their data, and anonymizes selected spreadsheet columns or document content.
+A small Rust desktop application that imports Excel workbooks (`.xlsx`), CSV files (`.csv`), Word documents (`.docx`), PDF files (`.pdf`), and XML files (`.xml`), displays their data, and anonymizes selected spreadsheet columns or document content. The package also builds a companion terminal executable, `data_anonymizer_cli`, for headless anonymization and keyword/replacement management.
 
 ## Features
 
 - Open files with the **Open file…** button, by drag and drop, or by passing a path on the command line.
+- A separate console-only executable `data_anonymizer_cli` anonymizes files without starting the GUI and manages the saved keyword lists and replacement value from Linux and Windows terminals.
 - Excel workbooks and CSV files are shown as scrollable tables; Word documents (`.docx`), PDF files (`.pdf`), and XML files (`.xml`, Document mode) are shown as a structured document preview with a suggestions panel. XML files can also be opened in a table-like mode.
 - XML files let you choose between **Table mode** (repeated XML records mapped to rows and columns, using the spreadsheet workflow) and **Document mode** (element text, attribute values, and optional comments scanned with the shared tag/keyword workflow).
 - Legacy Word documents (`.doc`) are rejected with a message asking you to save the file as `.docx` first.
@@ -134,6 +135,110 @@ When an XML file is opened, the app asks you to choose one of two modes:
 - For large tabular XML files, prefer Table mode; Document mode shows every text, attribute, and comment block in the preview and suggestions UI.
 - Example XML files are included in `src/example/example_xml_customers.xml` and `src/example/example_xml_sales_invoices.xml`.
 
+## Terminal CLI (`data_anonymizer_cli`)
+
+The package builds two executables from the same anonymization core:
+
+- `data_anonymizer` (`.exe` on Windows): the desktop GUI.
+- `data_anonymizer_cli` (`.exe` on Windows): the console-only terminal interface. It does not initialize `eframe` or open a window, so it can be used headlessly on Linux and from PowerShell/Command Prompt on Windows.
+
+Build both binaries:
+
+```bash
+# Linux inside the rust-dev container
+distrobox enter rust-dev -- cargo build --release --bins
+
+# Windows (PowerShell or Command Prompt with Rust installed)
+cargo build --release --bins
+```
+
+The executables are written to `target/release/` on Linux and `target\release\` on Windows (`data_anonymizer_cli.exe`). The examples below use `data_anonymizer_cli`; on Windows use `.\data_anonymizer_cli.exe` in PowerShell (or `data_anonymizer_cli.exe` in Command Prompt).
+
+### Anonymizing a file
+
+The anonymization invocation uses flags:
+
+```text
+data_anonymizer_cli --input <FILE> [--output <FILE>] [options]
+```
+
+Linux examples:
+
+```bash
+data_anonymizer_cli --input customers.xlsx --output customers_safe.xlsx
+data_anonymizer_cli --input invoices.csv --terms "name, phone, email" --output invoices_safe.csv
+data_anonymizer_cli --input invoices.xml --xml-mode table --terms "name, phone" --output invoices_safe.xml
+data_anonymizer_cli --input customers.xml --xml-mode document --exclude-comments --output customers_safe.xml
+data_anonymizer_cli --input letter.docx --terms "[NAME]" --terms "John Doe => [PERSON]" --replacement "[REDACTED]" --dry-run
+data_anonymizer_cli --input report.xlsx --header-row 3 --primary-key "Invoice No." --primary-key "Line No." --output report_safe.xlsx
+```
+
+Windows PowerShell examples:
+
+```powershell
+.\data_anonymizer_cli.exe --input customers.xlsx --output customers_safe.xlsx
+.\data_anonymizer_cli.exe --input invoices.xml --xml-mode table --terms "name, phone" --output invoices_safe.xml
+.\data_anonymizer_cli.exe --input customers.xml --xml-mode document --exclude-comments --output customers_safe.xml
+.\data_anonymizer_cli.exe --input letter.docx --dry-run
+```
+
+Options and behavior:
+
+- **`-i`, `--input <FILE>`:** required input file (`.xlsx`, `.csv`, `.docx`, `.pdf`, or `.xml`).
+- **`-o`, `--output <FILE>`:** output path. If omitted, the output is written next to the input as `<input>_anonymized.<ext>`. If an extension is omitted for document/XML inputs, the matching extension is appended; table inputs support `.xlsx` and `.csv` (XML Table mode supports `.xml` only).
+- **`--force`:** overwrite an existing output file. The input file is never overwritten; an output path referring to the input file is rejected even with `--force`.
+- **`--dry-run`:** load the file, apply the configured mapping in memory, print what would be anonymized and the would-be output path, and write nothing.
+- **`--terms <TEXT>`:** one-off search terms for this run; repeat the flag to provide more. For tables, terms are comma/newline-separated. For document modes, each occurrence is one term or one `Term => Replacement` line. One-off terms replace the saved list for this run without modifying the saved settings.
+- **`--terms-file <FILE>`:** read one-off search terms from a file for this run. Works with both table and document term syntax and does not modify saved settings.
+- **`--replacement <TEXT>`:** one-off document replacement value for `.docx`, `.pdf`, and XML Document mode. Defaults to the saved document replacement value.
+- **`--primary-key <COLUMN>`:** primary-key column header for table inputs; repeat the flag for a composite key. Defaults to the first column. The override applies to every sheet/record group and fails with an error if the column is missing or ambiguous in a sheet.
+- **`--header-row <ROW>`:** 1-based original spreadsheet/CSV header row number, applied to every non-empty sheet. Defaults to the first non-blank row. Not valid for XML or document inputs.
+- **`--xml-mode table|document`:** required for `.xml` input. Table mode reuses the spreadsheet workflow; Document mode reuses the shared tag/keyword workflow.
+- **`--exclude-comments`:** XML Document mode only. Leaves XML comments unchanged and excludes them from scanning. XML comments are included by default; XML Table mode leaves comments untouched.
+
+Mode behavior and exit codes:
+
+- **Table modes** (`.xlsx`, `.csv`, XML Table): matching columns across all sheets/record groups are anonymized using the same `{primary key}_{column header}` rule as the GUI. There is no interactive column selection, rejection, or manual marking. CSV output is only supported for single-sheet workbooks; use `.xlsx` output for multi-sheet workbooks.
+- **Document modes** (`.docx`, `.pdf`, XML Document): every automatically matched suggestion is applied, matching the GUI default where all suggestions are accepted. There is no interactive accept/reject or manual marking in the CLI. If no matches are found, no output is written and the command exits with an error.
+- `--dry-run` still reports `0` matches as a dry-run summary and exits successfully.
+- Normal summaries and messages go to standard output; errors go to standard error with exit code `1`. Invalid command-line syntax is reported by the argument parser with exit code `2`.
+
+### Managing keyword lists and replacement value
+
+These helper commands modify the same configuration files used by the GUI:
+
+```text
+data_anonymizer_cli terms list [--list spreadsheet|document]
+data_anonymizer_cli terms add --list <spreadsheet|document> <TERM>...
+data_anonymizer_cli terms add --list <spreadsheet|document> --file <FILE>
+data_anonymizer_cli terms set --list <spreadsheet|document> <TERM>...
+data_anonymizer_cli terms set --list <spreadsheet|document> --file <FILE>
+data_anonymizer_cli terms remove --list <spreadsheet|document> <TERM>...
+data_anonymizer_cli terms reset --list <spreadsheet|document>
+
+data_anonymizer_cli replacement get
+data_anonymizer_cli replacement set "<VALUE>"
+data_anonymizer_cli replacement reset
+```
+
+Examples:
+
+```bash
+data_anonymizer_cli terms add --list spreadsheet "customer id, phone"
+data_anonymizer_cli terms add --list document "Jane Roe => [PERSON]"
+data_anonymizer_cli terms set --list document --file my_terms.txt
+data_anonymizer_cli terms remove --list spreadsheet "phone"
+data_anonymizer_cli terms reset --list spreadsheet
+data_anonymizer_cli replacement set "[REDACTED]"
+```
+
+- `--list spreadsheet` manages the list shared by Excel, CSV, and XML Table mode (`terms.txt`).
+- `--list document` manages the list shared by Word, PDF, and XML Document mode (`word_terms.txt`). Document terms support the existing `Term => Replacement` per-term override syntax and `#` comment lines.
+- `terms add` appends terms, skipping duplicates case-insensitively; `terms set` replaces the list; `terms remove` deletes matching terms; `terms reset` restores the built-in defaults.
+- `terms list` without `--list` prints both lists; with `--list` it prints only the requested list.
+- The settings are stored in the same user configuration folder as the GUI: `~/.config/data_anonymizer/` on Linux, `%APPDATA%\data_anonymizer\` on Windows, and `~/Library/Application Support/data_anonymizer/` on macOS.
+- **Close the GUI before changing terms or the replacement value from the CLI.** The GUI saves its in-memory settings when it exits and could otherwise overwrite CLI changes made while it was open.
+
 ## Run
 
 All Rust commands run inside the `rust-dev` Distrobox container:
@@ -142,7 +247,7 @@ All Rust commands run inside the `rust-dev` Distrobox container:
 distrobox enter rust-dev -- cargo run
 ```
 
-Open a file directly on startup:
+`cargo run` uses the GUI as the default binary (`default-run = "data_anonymizer"`). Open a file directly on startup:
 
 ```bash
 distrobox enter rust-dev -- cargo run -- /path/to/file.xlsx
@@ -150,6 +255,13 @@ distrobox enter rust-dev -- cargo run -- /path/to/file.csv
 distrobox enter rust-dev -- cargo run -- /path/to/document.docx
 distrobox enter rust-dev -- cargo run -- /path/to/document.pdf
 distrobox enter rust-dev -- cargo run -- /path/to/data.xml
+```
+
+Run the CLI binary inside the container:
+
+```bash
+distrobox enter rust-dev -- cargo run --bin data_anonymizer_cli -- --help
+distrobox enter rust-dev -- cargo run --bin data_anonymizer_cli -- --input /path/to/file.csv --output /path/to/file_safe.csv
 ```
 
 ## Test
