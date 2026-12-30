@@ -6,6 +6,7 @@ use eframe::egui;
 use crate::pdf::{self, PdfDocument};
 use crate::settings;
 use crate::word::{self, DocumentPart, HighlightKind, Suggestion, WordDocument};
+use crate::xml::{self, XmlDocument};
 
 const ACCENT: egui::Color32 = egui::Color32::from_rgb(47, 109, 224);
 const ACCEPTED_HIGHLIGHT: egui::Color32 =
@@ -24,6 +25,7 @@ struct TextSelection {
 pub enum SessionDocument {
     Word(WordDocument),
     Pdf(PdfDocument),
+    Xml(XmlDocument),
 }
 
 impl SessionDocument {
@@ -31,6 +33,7 @@ impl SessionDocument {
         match self {
             Self::Word(document) => &document.path,
             Self::Pdf(document) => &document.path,
+            Self::Xml(document) => &document.path,
         }
     }
 
@@ -38,6 +41,7 @@ impl SessionDocument {
         match self {
             Self::Word(document) => &document.file_name,
             Self::Pdf(document) => &document.file_name,
+            Self::Xml(document) => &document.file_name,
         }
     }
 
@@ -45,6 +49,7 @@ impl SessionDocument {
         match self {
             Self::Word(document) => &document.parts,
             Self::Pdf(document) => &document.parts,
+            Self::Xml(document) => &document.parts,
         }
     }
 
@@ -52,6 +57,7 @@ impl SessionDocument {
         match self {
             Self::Word(_) => "docx",
             Self::Pdf(_) => "pdf",
+            Self::Xml(_) => "xml",
         }
     }
 
@@ -59,6 +65,7 @@ impl SessionDocument {
         match self {
             Self::Word(_) => "Word document (.docx)",
             Self::Pdf(_) => "PDF document (.pdf)",
+            Self::Xml(_) => "XML file (.xml)",
         }
     }
 
@@ -66,6 +73,7 @@ impl SessionDocument {
         match self {
             Self::Word(_) => "Save anonymized Word document",
             Self::Pdf(_) => "Save anonymized PDF document",
+            Self::Xml(_) => "Save anonymized XML file",
         }
     }
 
@@ -73,6 +81,7 @@ impl SessionDocument {
         match self {
             Self::Word(_) => "Export anonymized .docx…",
             Self::Pdf(_) => "Export anonymized .pdf…",
+            Self::Xml(_) => "Export anonymized .xml…",
         }
     }
 
@@ -84,6 +93,9 @@ impl SessionDocument {
             Self::Pdf(_) => {
                 "Write a copy of the original .pdf with all accepted suggestions applied."
             }
+            Self::Xml(_) => {
+                "Write a copy of the original .xml with all accepted suggestions applied."
+            }
         }
     }
 
@@ -91,8 +103,8 @@ impl SessionDocument {
         match self {
             Self::Word(_) if count == 1 => "paragraph",
             Self::Word(_) => "paragraphs",
-            Self::Pdf(_) if count == 1 => "block",
-            Self::Pdf(_) => "blocks",
+            Self::Pdf(_) | Self::Xml(_) if count == 1 => "block",
+            Self::Pdf(_) | Self::Xml(_) => "blocks",
         }
     }
 
@@ -100,6 +112,7 @@ impl SessionDocument {
         match self {
             Self::Word(document) => word::default_export_file_name(document),
             Self::Pdf(document) => pdf::default_export_file_name(document),
+            Self::Xml(document) => xml::default_export_file_name(document),
         }
     }
 
@@ -114,7 +127,21 @@ impl SessionDocument {
                 word::export_docx(document, suggestions, replacement, output_path)
             }
             Self::Pdf(document) => pdf::export_pdf(document, suggestions, replacement, output_path),
+            Self::Xml(document) => {
+                xml::export_document(document, suggestions, replacement, output_path)
+            }
         }
+    }
+
+    fn comments_part_index(&self) -> Option<usize> {
+        match self {
+            Self::Word(_) | Self::Pdf(_) => None,
+            Self::Xml(document) => document.comments_part_index(),
+        }
+    }
+
+    fn is_xml(&self) -> bool {
+        matches!(self, Self::Xml(_))
     }
 }
 
@@ -124,6 +151,7 @@ pub struct DocumentSession {
     terms_input: String,
     replacement_input: String,
     selected: Option<TextSelection>,
+    include_comments: bool,
     error: Option<String>,
     notice: Option<String>,
     last_dir: Option<PathBuf>,
@@ -150,6 +178,14 @@ impl DocumentSession {
         )
     }
 
+    pub fn new_xml(document: XmlDocument, terms_input: String, replacement_input: String) -> Self {
+        Self::new(
+            SessionDocument::Xml(document),
+            terms_input,
+            replacement_input,
+        )
+    }
+
     fn new(document: SessionDocument, terms_input: String, replacement_input: String) -> Self {
         let last_dir = document
             .path()
@@ -162,6 +198,7 @@ impl DocumentSession {
             terms_input,
             replacement_input,
             selected: None,
+            include_comments: true,
             error: None,
             notice: None,
             last_dir,
@@ -183,11 +220,15 @@ impl DocumentSession {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let accepted_count = self.accepted_count();
         let suggestion_count = self.suggestions.len();
+        let comments_part_index = self.document.comments_part_index();
+        let include_comments = self.include_comments;
         let paragraph_count: usize = self
             .document
             .parts()
             .iter()
-            .map(|part| part.blocks.len())
+            .enumerate()
+            .filter(|(part_index, _)| include_comments || Some(*part_index) != comments_part_index)
+            .map(|(_, part)| part.blocks.len())
             .sum();
         let block_noun = self.document.block_noun(paragraph_count);
         let file_name = self.document.file_name().to_owned();
@@ -198,6 +239,8 @@ impl DocumentSession {
         let mut mark_clicked = false;
         let mut export_clicked = false;
         let mut clear_clicked = false;
+        let mut include_comments_toggle = self.include_comments;
+        let mut include_comments_changed = false;
 
         ui.horizontal_wrapped(|ui| {
             let file_label = ui.add(
@@ -278,6 +321,22 @@ impl DocumentSession {
                         .weak(),
                     );
                 });
+                if comments_part_index.is_some() {
+                    ui.add_space(4.0);
+                    if ui
+                        .checkbox(&mut include_comments_toggle, "Include XML comments")
+                        .changed()
+                    {
+                        include_comments_changed = true;
+                    }
+                    ui.label(
+                        egui::RichText::new(
+                            "When unchecked, XML comments are hidden from the preview, not scanned, and left unchanged in the exported file.",
+                        )
+                        .small()
+                        .weak(),
+                    );
+                }
                 ui.add_space(6.0);
 
                 ui.horizontal_wrapped(|ui| {
@@ -333,6 +392,28 @@ impl DocumentSession {
                         ui.label(egui::RichText::new(error).color(error_color));
                     });
                 }
+            });
+        }
+
+        if include_comments_changed {
+            self.include_comments = include_comments_toggle;
+            if !self.include_comments
+                && let Some(part_index) = comments_part_index
+            {
+                self.suggestions
+                    .retain(|suggestion| suggestion.part_index != part_index);
+                if self
+                    .selected
+                    .is_some_and(|selection| selection.part_index == part_index)
+                {
+                    self.selected = None;
+                }
+            }
+            self.error = None;
+            self.notice = Some(if self.include_comments {
+                "XML comments are included in scanning and export.".to_owned()
+            } else {
+                "XML comments are excluded from scanning and export.".to_owned()
             });
         }
 
@@ -498,6 +579,9 @@ impl DocumentSession {
         let global_replacement = self.replacement_input.clone();
         let document = &self.document;
         let suggestions = &self.suggestions;
+        let include_comments = self.include_comments;
+        let comments_part_index = document.comments_part_index();
+        let is_xml = document.is_xml();
 
         let mut grouped: HashMap<(usize, usize), Vec<&Suggestion>> = HashMap::new();
         for suggestion in suggestions {
@@ -515,6 +599,9 @@ impl DocumentSession {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for (part_index, part) in document.parts().iter().enumerate() {
+                    if !include_comments && Some(part_index) == comments_part_index {
+                        continue;
+                    }
                     if part.blocks.is_empty() {
                         continue;
                     }
@@ -537,6 +624,14 @@ impl DocumentSession {
                         if block.text.is_empty() {
                             ui.add_space(10.0);
                             continue;
+                        }
+                        if is_xml {
+                            ui.label(
+                                egui::RichText::new(&block.location)
+                                    .small()
+                                    .weak()
+                                    .monospace(),
+                            );
                         }
                         let block_suggestions = grouped
                             .get(&(part_index, block_index))
@@ -651,13 +746,21 @@ impl DocumentSession {
             save_error = Some(error);
         }
 
+        let excluded_part = if self.include_comments {
+            None
+        } else {
+            self.document.comments_part_index()
+        };
         let manual: Vec<Suggestion> = self
             .suggestions
             .iter()
-            .filter(|suggestion| suggestion.manual)
+            .filter(|suggestion| suggestion.manual && Some(suggestion.part_index) != excluded_part)
             .cloned()
             .collect();
-        let all = word::scan_parts(self.document.parts(), &terms, &manual);
+        let all: Vec<Suggestion> = word::scan_parts(self.document.parts(), &terms, &manual)
+            .into_iter()
+            .filter(|suggestion| Some(suggestion.part_index) != excluded_part)
+            .collect();
         let automatic_count = all.iter().filter(|suggestion| !suggestion.manual).count();
         self.suggestions = all;
 
@@ -771,9 +874,25 @@ impl DocumentSession {
             }
         };
 
+        let excluded_part = if self.include_comments {
+            None
+        } else {
+            self.document.comments_part_index()
+        };
+        let suggestions: Vec<Suggestion> = self
+            .suggestions
+            .iter()
+            .filter(|suggestion| Some(suggestion.part_index) != excluded_part)
+            .cloned()
+            .collect();
+        if !suggestions.iter().any(|suggestion| suggestion.accepted) {
+            self.notice = Some("No accepted suggestions to apply.".to_owned());
+            return;
+        }
+
         match self
             .document
-            .export(&self.suggestions, &self.replacement_input, &path)
+            .export(&suggestions, &self.replacement_input, &path)
         {
             Ok(()) => {
                 let _ = settings::save_word_replacement(&self.replacement_input);
@@ -854,6 +973,10 @@ mod tests {
         assert_eq!(
             resolve_output_path(Path::new("/tmp/report"), "pdf").unwrap(),
             PathBuf::from("/tmp/report.pdf")
+        );
+        assert_eq!(
+            resolve_output_path(Path::new("/tmp/report"), "xml").unwrap(),
+            PathBuf::from("/tmp/report.xml")
         );
         let error = resolve_output_path(Path::new("/tmp/report.pdf"), "docx").unwrap_err();
         assert!(error.contains("Unsupported save format"));

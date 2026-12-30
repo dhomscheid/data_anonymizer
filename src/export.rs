@@ -25,6 +25,20 @@ pub fn resolve_export_target(
         .map(str::to_ascii_lowercase)
         .filter(|extension| !extension.is_empty());
 
+    if fallback_format == FileFormat::Xml {
+        return match extension.as_deref() {
+            Some("xml") => Ok((path.to_path_buf(), FileFormat::Xml)),
+            Some(other) => Err(format!(
+                "Unsupported save format \".{other}\". Please save XML files as .xml."
+            )),
+            None => {
+                let mut path = path.to_path_buf();
+                path.set_extension("xml");
+                Ok((path, FileFormat::Xml))
+            }
+        };
+    }
+
     match extension.as_deref() {
         Some("csv") => Ok((path.to_path_buf(), FileFormat::Csv)),
         Some("xlsx") => Ok((path.to_path_buf(), FileFormat::Xlsx)),
@@ -60,6 +74,7 @@ pub fn save_copy(
             write_csv(path, sheet)
         }
         FileFormat::Xlsx => write_xlsx(path, file),
+        FileFormat::Xml => Err("XML exports are handled by the XML exporter.".to_owned()),
     }
 }
 
@@ -265,6 +280,14 @@ mod tests {
         let error =
             resolve_export_target(Path::new("/tmp/output.txt"), FileFormat::Csv).unwrap_err();
         assert!(error.contains("Unsupported save format"));
+
+        assert_eq!(
+            resolve_export_target(Path::new("/tmp/output"), FileFormat::Xml).unwrap(),
+            (PathBuf::from("/tmp/output.xml"), FileFormat::Xml)
+        );
+        let error =
+            resolve_export_target(Path::new("/tmp/output.xlsx"), FileFormat::Xml).unwrap_err();
+        assert!(error.contains("Please save XML files as .xml"));
     }
 
     #[test]

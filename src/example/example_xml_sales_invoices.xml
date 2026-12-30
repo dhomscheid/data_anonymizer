@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Demo sales invoice data. All details are fictitious. Reviewed by Jane Doe -->
+<SalesInvoices>
+  <InvoiceHeader invoiceNo="INV-1001" customerNo="C001">
+    <CustomerName>Alice Miller</CustomerName>
+    <Email>alice.miller@example.com</Email>
+    <Phone>+49 30 555-0101</Phone>
+    <InvoiceDate>2026-01-01</InvoiceDate>
+  </InvoiceHeader>
+  <InvoiceHeader invoiceNo="INV-1002" customerNo="C002">
+    <CustomerName>Bob Becker</CustomerName>
+    <Email>bob.becker@example.com</Email>
+    <Phone>+49 40 555-0102</Phone>
+    <InvoiceDate>2026-01-02</InvoiceDate>
+  </InvoiceHeader>
+  <InvoiceHeader invoiceNo="INV-1003" customerNo="C003">
+    <CustomerName>Carla Schmidt</CustomerName>
+    <Email>carla.schmidt@example.com</Email>
+    <Phone>+49 89 555-0103</Phone>
+    <InvoiceDate>2026-01-03</InvoiceDate>
+  </InvoiceHeader>
+  <InvoiceHeader invoiceNo="INV-1004" customerNo="C004">
+    <CustomerName>David Weber</CustomerName>
+    <Email>david.weber@example.com</Email>
+    <Phone>+49 221 555-0104</Phone>
+    <InvoiceDate>2026-01-04</InvoiceDate>
+  </InvoiceHeader>
+  <InvoiceHeader invoiceNo="INV-1005" customerNo="C005">
+    <CustomerName>Elena Fischer</CustomerName>
+    <Email>elena.fischer@example.com</Email>
+    <Phone>+49 69 555-0105</Phone>
+    <InvoiceDate>2026-01-05</InvoiceDate>
+  </InvoiceHeader>
+  <InvoiceLines>
+    <InvoiceLine invoiceNo="INV-1001" lineNo="1">
+      <Item>Ergonomic Chair</Item>
+      <Quantity>2</Quantity>
+      <LineTotal>598.00</LineTotal>
+      <!-- Customer contact confirmed: [NAME] / [EMAIL] -->
+    </InvoiceLine>
+    <InvoiceLine invoiceNo="INV-1001" lineNo="2">
+      <Item>Standing Desk</Item>
+      <Quantity>1</Quantity>
+      <LineTotal>749.00</LineTotal>
+    </InvoiceLine>
+    <InvoiceLine invoiceNo="INV-1002" lineNo="1">
+      <Item>Ergonomic Chair</Item>
+      <Quantity>2</Quantity>
+      <LineTotal>598.00</LineTotal>
+    </InvoiceLine>
+    <InvoiceLine invoiceNo="INV-1002" lineNo="2">
+      <Item>Standing Desk</Item>
+      <Quantity>1</Quantity>
+      <LineTotal>749.00</LineTotal>
+    </InvoiceLine>
+    <InvoiceLine invoiceNo="INV-1002" lineNo="3">
+      <Item>Monitor 27"</Item>
+      <Quantity>2</Quantity>
+      <LineTotal>518.00</LineTotal>
+    </InvoiceLine>
+    <InvoiceLine invoiceNo="INV-1003" lineNo="1">
+      <Item>Ergonomic Chair</Item>
+      <Quantity>2</Quantity>
+      <LineTotal>598.00</LineTotal>
+    </InvoiceLine>
+    <InvoiceLine invoiceNo="INV-1003" lineNo="2">
+      <Item>Standing Desk</Item>
+      <Quantity>1</Quantity>
+      <LineTotal>749.00</LineTotal>
+    </InvoiceLine>
+    <InvoiceLine invoiceNo="INV-1004" lineNo="1">
+      <Item>Ergonomic Chair</Item>
+      <Quantity>2</Quantity>
+      <LineTotal>598.00</LineTotal>
+    </InvoiceLine>
+    <InvoiceLine invoiceNo="INV-1004" lineNo="2">
+      <Item>Standing Desk</Item>
+      <Quantity>1</Quantity>
+      <LineTotal>749.00</LineTotal>
+    </InvoiceLine>
+    <InvoiceLine invoiceNo="INV-1004" lineNo="3">
+      <Item>Monitor 27"</Item>
+      <Quantity>2</Quantity>
+      <LineTotal>518.00</LineTotal>
+    </InvoiceLine>
+    <InvoiceLine invoiceNo="INV-1005" lineNo="1">
+      <Item>Ergonomic Chair</Item>
+      <Quantity>2</Quantity>
+      <LineTotal>598.00</LineTotal>
+    </InvoiceLine>
+    <InvoiceLine invoiceNo="INV-1005" lineNo="2">
+      <Item>Standing Desk</Item>
+      <Quantity>1</Quantity>
+      <LineTotal>749.00</LineTotal>
+    </InvoiceLine>
+  </InvoiceLines>
+</SalesInvoices>
