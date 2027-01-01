@@ -2,6 +2,10 @@
 	"folders": [
 		{
 			"path": "."
+		},
+		{
+			"path": "../data_anonymizer.wiki",
+			"name": "Wiki (data_anonymizer.wiki)"
 		}
 	],
 	"settings": {}
